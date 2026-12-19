@@ -54,7 +54,10 @@ jobs:
           test -s iDroid-RADV.apk
           test -s iDroid-RADV.apk.sha256
           test -s iDroid-RADV-certificate.txt
-          sha256sum --check --strict iDroid-RADV.apk.sha256
+          APK_SHA256=$(awk 'NR == 1 {print $1}' iDroid-RADV.apk.sha256)
+          [[ "$APK_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+          printf '%s  iDroid-RADV.apk\n' "$APK_SHA256" > normalized.sha256
+          sha256sum --check --strict normalized.sha256
           AAPT="$ANDROID_HOME/build-tools/37.0.0/aapt"
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           test -x "$AAPT" && test -x "$APKSIGNER"
@@ -70,7 +73,8 @@ jobs:
           test "$ACTUAL_CERT" = "$REPORTED_CERT"
           test "$ACTUAL_CERT" = "$EXPECTED_CERT"
           mkdir -p ../release-assets
-          cp iDroid-RADV.apk iDroid-RADV.apk.sha256 ../release-assets/
+          cp iDroid-RADV.apk ../release-assets/
+          cp normalized.sha256 ../release-assets/iDroid-RADV.apk.sha256
           unzip -p iDroid-RADV.apk assets/LICENSE > ../release-assets/LICENSE
           unzip -p iDroid-RADV.apk assets/NOTICES.txt > ../release-assets/NOTICES.txt
           test -s ../release-assets/LICENSE && test -s ../release-assets/NOTICES.txt
