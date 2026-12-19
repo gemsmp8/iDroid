@@ -111,7 +111,10 @@ presents one guest at a time.
 Where the package carries bundled Mesa drivers (`scripts/build-gpu.sh driver`: Turnip for the
 Adreno 6xx and 7xx and PanVK for ARM Mali's kbase, with libadrenotools' hooks and
 `libidroid_vulkan.so`, which `build-apk.sh` packs as native libraries), Settings offers
-**GPU Driver**: Auto, a bundled driver, or the system driver. On a first boot or after the
+**GPU Driver**: Auto, a bundled driver, or the system driver. The experimental
+`feature/radv-xclipse-exynos2200` build can also carry RADV Xclipse as
+`libvulkan.radeon.so`; its dedicated manual GitHub Actions workflow stages the Android
+release package and identity check. On a first boot or after the
 package or system changes, Auto tries the device's own driver first; a usable system driver
 keeps drawing, and a bundled driver is the fallback. A chosen bundled driver is tried first.
 Turnip is preferred on the SoCs that need it (the Adreno 740's case,
@@ -122,7 +125,10 @@ on the package's library directory. `files/gpu-driver` keeps which driver the la
 a device with (and an optional third line, `adapt` or `small`, when the winning attempt used
 a reduced mode after a capability refusal), tried first at the next boot while the package
 and the system are the same (an update of either tries the device's own driver at the normal
-floor first again). The `driver` part builds Turnip from the pinned Mesa and PanVK from the
+floor first again). RADV selection is explicit; Auto remains system-first. The
+`gpu/host/vulkan_shim.c` verifies RADV's `VK_DRIVER_ID_MESA_RADV` before accepting device
+creation because libadrenotools can fall back to the system module after a custom-module
+load failure. The `driver` part builds Turnip from the pinned Mesa and PanVK from the
 pinned JimVulkan/mali-panvk tree. It needs Meson, Python's mako, packaging and pyyaml, flex,
 bison, glslangValidator and CMake; PanVK additionally needs Linux, Ninja, pkg-config, clang,
 LLVM, libclc and the SPIR-V LLVM translator of one major version, and SPIRV-Tools 2024.1 or

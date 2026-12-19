@@ -970,11 +970,15 @@ public final class SettingsActivity extends Activity {
         if (Gpu.carriesBundledDriver(this)) {
             List<Gpu.DriverMode> modes = Gpu.driverModes(this);
             boolean panvk = modes.contains(Gpu.DriverMode.PANVK);
+            boolean radv = modes.contains(Gpu.DriverMode.RADV);
             StringBuilder words = new StringBuilder("gpu driver vulkan 显卡 驱动 系统 自动");
             if (modes.contains(Gpu.DriverMode.TURNIP))
                 words.append(" turnip adreno mesa 骁龙 ").append(searchTranslations(R.string.settings_gpu_driver_turnip));
             if (panvk)
                 words.append(" panvk mali mesa ").append(searchTranslations(R.string.settings_gpu_driver_panvk));
+            if (radv)
+                words.append(" radv xclipse amd exynos mesa ")
+                        .append(searchTranslations(R.string.settings_gpu_driver_radv));
             words.append(' ').append(searchTranslations(R.string.settings_gpu_driver_auto,
                     R.string.settings_gpu_driver_system));
             indexSetting(R.string.settings_gpu_driver, words.toString(),
@@ -983,7 +987,8 @@ public final class SettingsActivity extends Activity {
             for (Gpu.DriverMode mode : modes) {
                 String wordsForMode = "gpu driver vulkan "
                         + (mode == Gpu.DriverMode.TURNIP ? "turnip adreno mesa 骁龙 "
-                                : mode == Gpu.DriverMode.PANVK ? "panvk mali mesa " : "")
+                                : mode == Gpu.DriverMode.PANVK ? "panvk mali mesa "
+                                : mode == Gpu.DriverMode.RADV ? "radv xclipse amd exynos mesa " : "")
                         + searchTranslations(mode.label);
                 indexOption(getString(mode.label), Page.DISPLAY, driverTitle,
                         wordsForMode, R.drawable.ic_ui_home_display, indigo);

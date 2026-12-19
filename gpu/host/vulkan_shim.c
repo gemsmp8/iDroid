@@ -41,7 +41,7 @@ static PFN_vkGetInstanceProcAddr target;
 static PFN_vkGetPhysicalDeviceProperties2 real_get_props2;
 static PFN_vkCreateDevice real_create_device;
 static PFN_vkEnumerateDeviceExtensionProperties real_enum_device_ext;
-static int require_panvk;
+static VkDriverId require_driver_id;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 
@@ -130,14 +130,17 @@ static void open_loader(void) {
     const char* hooks = getenv("IDROID_VULKAN_HOOK_DIR");
     const char* name = getenv("IDROID_VULKAN_DRIVER_NAME");
     if (!name) name = "libvulkan_freedreno.so";
-    require_panvk = strcmp(name, "libvulkan_panfrost.so") == 0;
+    int require_panvk = strcmp(name, "libvulkan_panfrost.so") == 0;
+    if (require_panvk) require_driver_id = VK_DRIVER_ID_MESA_PANVK;
+    else if (strcmp(name, "libvulkan.radeon.so") == 0)
+        require_driver_id = VK_DRIVER_ID_MESA_RADV;
     load_hidden_extensions(require_panvk);
     void* loader = NULL;
     if (dir && hooks)
         loader = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, hooks, dir,
                                             name, NULL, NULL);
     if (loader) {
-        fprintf(stderr, "libidroid_vulkan: the driver %s%s\n", dir, name);
+        fprintf(stderr, "libidroid_vulkan: custom driver request %s%s reached Vulkan loader; identity is checked at device creation\n", dir, name);
     } else {
         if (dir) fprintf(stderr, "libidroid_vulkan: no driver %s%s: the system's\n", dir, name);
         loader = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
@@ -147,12 +150,12 @@ static void open_loader(void) {
 }
 
 // libadrenotools can silently fall back to the vendor driver if the custom driver fails to load.
-// When PanVK was requested, refuse any other driver so a phone's stock driver never enters the
-// small-floor PanVK path by mistake.
-static VkResult VKAPI_CALL verify_panvk_create_device(VkPhysicalDevice phys,
-                                                      const VkDeviceCreateInfo* info,
-                                                      const VkAllocationCallbacks* alloc,
-                                                      VkDevice* dev) {
+// Refuse any other driver when RADV or PanVK was requested so that fallback is visible to the
+// caller and the next attempt can use the system driver through the normal selection path.
+static VkResult VKAPI_CALL verify_custom_create_device(VkPhysicalDevice phys,
+                                                        const VkDeviceCreateInfo* info,
+                                                        const VkAllocationCallbacks* alloc,
+                                                        VkDevice* dev) {
     if (!real_get_props2) return VK_ERROR_INCOMPATIBLE_DRIVER;
     VkPhysicalDeviceDriverProperties drv = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
@@ -164,8 +167,9 @@ static VkResult VKAPI_CALL verify_panvk_create_device(VkPhysicalDevice phys,
     real_get_props2(phys, &props);
     if (drv.driverID != VK_DRIVER_ID_MESA_PANVK) {
         fprintf(stderr,
-                "libidroid_vulkan: expected Mesa PanVK, got driverID %u (%s); refusing\n",
-                (unsigned)drv.driverID, props.properties.deviceName);
+                "libidroid_vulkan: expected Vulkan driverID %u, got driverID %u (%s / %s); refusing custom-driver attempt\n",
+                (unsigned)require_driver_id, (unsigned)drv.driverID,
+                drv.driverName, props.properties.deviceName);
         return VK_ERROR_INCOMPATIBLE_DRIVER;
     }
     return real_create_device(phys, info, alloc, dev);
@@ -181,11 +185,11 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
         real_enum_device_ext = (PFN_vkEnumerateDeviceExtensionProperties)fn;
         return (PFN_vkVoidFunction)shim_enumerate_device_extension_properties;
     }
-    if (require_panvk && fn && name && strcmp(name, "vkCreateDevice") == 0) {
+    if (require_driver_id != 0 && fn && name && strcmp(name, "vkCreateDevice") == 0) {
         real_create_device = (PFN_vkCreateDevice)fn;
         real_get_props2 =
             (PFN_vkGetPhysicalDeviceProperties2)target(instance, "vkGetPhysicalDeviceProperties2");
-        return (PFN_vkVoidFunction)verify_panvk_create_device;
+        return (PFN_vkVoidFunction)verify_custom_create_device;
     }
     return fn;
 }

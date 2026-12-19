@@ -188,6 +188,23 @@ public class GpuDriverTest {
     private static void checkDriverOrder() {
         List<Gpu.Driver> bundled = Arrays.asList(
                 Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK);
+        List<Gpu.Driver> withRadv = Arrays.asList(
+                Gpu.Driver.SYSTEM, Gpu.Driver.TURNIP, Gpu.Driver.PANVK, Gpu.Driver.RADV);
+        if (!Gpu.orderDrivers(withRadv, Gpu.DriverMode.AUTO, false,
+                java.util.Collections.emptyList(), "current")
+                .equals(withRadv))
+            throw new AssertionError("Auto keeps RADV optional and system-first");
+        if (!Gpu.orderDrivers(withRadv, Gpu.DriverMode.RADV, false,
+                java.util.Collections.emptyList(), "current")
+                .equals(Arrays.asList(Gpu.Driver.RADV, Gpu.Driver.SYSTEM,
+                        Gpu.Driver.TURNIP, Gpu.Driver.PANVK)))
+            throw new AssertionError("explicit RADV selection");
+        List<String> radvCommand = new Gpu.Attempt(Gpu.Driver.RADV, false, false, Gpu.Probe.YES)
+                .command("libs", new File("libs", Gpu.HOST), Gpu.TurnipMode.SAFE);
+        if (!radvCommand.contains("IDROID_VULKAN_DRIVER_NAME=" + Gpu.RADV)
+                || !radvCommand.contains("--driver")
+                || radvCommand.contains("TU_DEBUG=noubwc"))
+            throw new AssertionError("RADV command must not inherit Turnip options: " + radvCommand);
         // Auto tries the device's own driver first on a first boot or after a stale record.
         if (!Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                 java.util.Collections.emptyList(), "current")

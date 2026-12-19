@@ -12,6 +12,14 @@ BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-37.0/android.jar"
 [ -f "$JAR" ] || JAR="$SDK/platforms/android-37/android.jar"
 [ -f "$JAR" ] || { echo "Install Android SDK Platform 37" >&2; exit 1; }
+APP_ID="${APP_ID:-dev.idroid.panel}"
+APP_LABEL="${APP_LABEL:-iDroid}"
+if ! printf '%s\n' "$APP_ID" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$'; then
+  echo "build-apk.sh: invalid APP_ID: $APP_ID" >&2; exit 1
+fi
+if ! printf '%s\n' "$APP_LABEL" | grep -Eq '^[A-Za-z0-9 -]+$'; then
+  echo "build-apk.sh: invalid APP_LABEL: $APP_LABEL" >&2; exit 1
+fi
 O=build/apk
 # The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
 # it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
@@ -40,8 +48,23 @@ APKSIGNER="$(tool "$BT/apksigner")"
 # The zip of the APK's entries; without it nothing can be added to base.apk.
 command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
+MANIFEST="$O/AndroidManifest.xml"
+sed -e 's/android:name="\./android:name="dev.idroid.panel./g' \
+  -e "s/android:taskAffinity=\"dev.idroid.panel./android:taskAffinity=\"$APP_ID./g" \
+  -e "s/android:authorities=\"dev.idroid.panel./android:authorities=\"$APP_ID./g" \
+  -e "s/android:label=\"iDroid\"/android:label=\"$APP_LABEL\"/" \
+  app/AndroidManifest.xml > "$MANIFEST"
+mkdir -p "$O/gen/dev/idroid/panel"
+cat > "$O/gen/dev/idroid/panel/BuildConfig.java" <<EOF
+package dev.idroid.panel;
+final class BuildConfig {
+  static final String APPLICATION_ID = "$APP_ID";
+  private BuildConfig() {}
+}
+EOF
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+"$BT/aapt2" link --debug-mode --rename-manifest-package "$APP_ID" \
+  -o "$O/base.apk" -I "$JAR" --manifest "$MANIFEST" --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
@@ -111,6 +134,12 @@ if [ -f build/gpu/host/bin/gpu-host ] && { [ -d build/gpu/bundle/reims-graphics.
 else
   echo "build-apk.sh: no build/gpu: the app will draw on the CPU, where that is chosen"
 fi
+# The standalone probe is a native-library-directory executable: Device scripts run it as
+# the installed package UID, with the same app-private driver directory and linker hooks.
+if [ -f build/gpu/radv-probe/radv-probe ]; then
+  cp build/gpu/radv-probe/radv-probe "$O/lib/arm64-v8a/libradvprobe.so"
+  (cd "$O" && zip -q base.apk lib/arm64-v8a/libradvprobe.so)
+fi
 # The firmware's preparation on the device (tools/fwprep, Go with cgo for LZFSE): what the
 # app's first-run guide runs after the download (app/src/.../FirmwareInstall.java).
 if command -v go >/dev/null; then
@@ -156,6 +185,11 @@ if [ -f "$O/lib/arm64-v8a/libidroid_vulkan.so" ]; then
   mkdir -p "$O/assets"
   cat build/gpu/driver/LICENSES.txt >> "$O/assets/NOTICES.txt"
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
+fi
+if [ -f build/gpu/driver/RADV-meta.json ]; then
+  mkdir -p "$O/assets/gpu/radv-xclipse"
+  cp build/gpu/driver/RADV-meta.json "$O/assets/gpu/radv-xclipse/meta.json"
+  (cd "$O" && zip -q base.apk assets/gpu/radv-xclipse/meta.json)
 fi
 if [ -f app/libs/LICENSES.txt ]; then
   mkdir -p "$O/assets"
@@ -224,7 +258,7 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
 # One signing key for every build, so a new build installs over the last one.
-KS=build/debug.keystore
+KS="${ANDROID_KEYSTORE_PATH:-build/debug.keystore}"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
 "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
