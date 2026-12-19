@@ -21,10 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Xcode SDK
-        run: |
-          DEVELOPER_DIR="/Applications/Xcode_27.2.app/Contents/Developer"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
+        run: xcrun --sdk iphoneos --show-sdk-version
       - uses: actions/setup-go@v7
         with:
           go-version-file: tools/fwprep/go.mod
