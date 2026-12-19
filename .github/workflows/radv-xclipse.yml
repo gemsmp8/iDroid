@@ -61,7 +61,12 @@ jobs:
       - name: Android toolchain and native build tools
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" "ndk;$NDK_VERSION" "platforms;android-37" "build-tools;37.0.0" "cmake;3.31.6" >/dev/null
+          # Ubuntu 24.04 images ship android-37.0 and build-tools 37.0.0. The
+          # Google SDK repository does not publish a platforms;android-37 package.
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          # Process substitution keeps `yes` out of the pipeline status under Actions' pipefail.
+          "$SDKMANAGER" --install "ndk;$NDK_VERSION" "cmake;3.31.6" < <(yes 2>/dev/null) >/dev/null
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           sudo apt-get update -q
           sudo apt-get install -y -q cmake ninja-build unzip
@@ -128,7 +133,10 @@ jobs:
       - name: Android toolchains and build dependencies
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" "ndk;$NDK_VERSION" "platforms;android-37" "build-tools;37.0.0" "cmake;3.31.6" >/dev/null
+          # Use the platform/build-tools already installed on the Ubuntu 24.04 image.
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$SDKMANAGER" --install "ndk;$NDK_VERSION" "cmake;3.31.6" < <(yes 2>/dev/null) >/dev/null
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           sudo apt-get update -q
           sudo apt-get install -y -q bison flex glslang-tools pkg-config patch spirv-tools \
@@ -201,9 +209,9 @@ jobs:
           grep -q "native-code: 'arm64-v8a'" build/radv-badging.txt
           mkdir -p build/gpu-tests
           javac --release 8 -Xlint:-options \
-            -cp "build/apk/classes:$ANDROID_HOME/platforms/android-37/android.jar" \
+            -cp "build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
             -d build/gpu-tests tests/android/GpuDriverTest.java
-          java -cp "build/gpu-tests:build/apk/classes:$ANDROID_HOME/platforms/android-37/android.jar" \
+          java -cp "build/gpu-tests:build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
             dev.idroid.panel.GpuDriverTest
           mkdir -p out
           cp "$APK" out/iDroid-RADV.apk
