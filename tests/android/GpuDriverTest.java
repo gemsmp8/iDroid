@@ -142,8 +142,19 @@ public class GpuDriverTest {
                 sawTurnip = true;
                 List<String> cmd = attempt.command("libs", host, policy.turnip);
                 int first = cmd.indexOf("--env");
+                int turnip = cmd.indexOf("IDROID_VULKAN_DRIVER_NAME=" + Gpu.TURNIP);
                 int end = cmd.indexOf("--driver");
-                if (first < 0 || end < first + 2 || !cmd.subList(first + 2, end).equals(turnipArgs(mode)))
+                // Experimental builds add a generic diagnostics environment option before
+                // the selected driver's options. Check that option independently so it
+                // cannot be mistaken for (or change) Turnip's per-mode policy.
+                List<String> commonEnv = first >= 0 && turnip >= first + 1
+                        ? cmd.subList(first, turnip - 1) : java.util.Collections.emptyList();
+                List<String> expectedCommonEnv = Gpu.runtimeDiagnosticsEnabled(BuildConfig.APPLICATION_ID)
+                        ? Arrays.asList("--env", "IDROID_VULKAN_DIAGNOSTICS=1")
+                        : java.util.Collections.emptyList();
+                if (first < 0 || turnip < first + 1 || !cmd.get(turnip - 1).equals("--env")
+                        || end < turnip + 3 || !commonEnv.equals(expectedCommonEnv)
+                        || !cmd.subList(turnip + 1, end).equals(turnipArgs(mode)))
                     throw new AssertionError("unexpected Turnip policy for " + mode + ": " + cmd);
             }
             if (!sawTurnip) throw new AssertionError("missing Turnip attempt");
