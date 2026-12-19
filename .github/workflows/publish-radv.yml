@@ -1,0 +1,106 @@
+name: Publish RADV Xclipse prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful Experimental RADV Xclipse Actions run to publish
+        type: string
+        required: true
+        default: '50532385206'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  prerelease:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: feature/radv-xclipse-exynos2200
+      - name: Validate source workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          RUN_JSON=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          jq -e '
+            .status == "completed" and
+            .conclusion == "success" and
+            .head_branch == "feature/radv-xclipse-exynos2200" and
+            (.path | endswith(".github/workflows/radv-xclipse.yml")) and
+            .event == "workflow_dispatch"
+          ' <<<"$RUN_JSON" >/dev/null
+          SOURCE_SHA=$(jq -r '.head_sha' <<<"$RUN_JSON")
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "Verified successful source run $SOURCE_RUN_ID at $SOURCE_SHA"
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          name: iDroid-RADV-experimental
+          path: build/release-input
+      - name: Verify APK, package, checksum, and certificate
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          cd build/release-input
+          test -s iDroid-RADV.apk
+          test -s iDroid-RADV.apk.sha256
+          test -s iDroid-RADV-certificate.txt
+          sha256sum --check --strict iDroid-RADV.apk.sha256
+          AAPT="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -x "$AAPT" && test -x "$APKSIGNER"
+          "$AAPT" dump badging iDroid-RADV.apk > badging.txt
+          grep -q "package: name='dev.idroid.panel.radv'" badging.txt
+          grep -q "application-label:'iDroid RADV'" badging.txt
+          grep -q "versionCode='1296'" badging.txt
+          grep -q "native-code: 'arm64-v8a'" badging.txt
+          "$APKSIGNER" verify --print-certs iDroid-RADV.apk > actual-certificate.txt
+          ACTUAL_CERT=$(sed -n 's/.*certificate SHA-256 digest: //p' actual-certificate.txt | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          REPORTED_CERT=$(sed -n 's/.*certificate SHA-256 digest: //p' iDroid-RADV-certificate.txt | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          EXPECTED_CERT=36938a6ac5f402f31fd03c6f1e8e4c15d7b88594761ebae04c7cad86fff31565
+          test "$ACTUAL_CERT" = "$REPORTED_CERT"
+          test "$ACTUAL_CERT" = "$EXPECTED_CERT"
+          mkdir -p ../release-assets
+          cp iDroid-RADV.apk iDroid-RADV.apk.sha256 ../release-assets/
+          unzip -p iDroid-RADV.apk assets/LICENSE > ../release-assets/LICENSE
+          unzip -p iDroid-RADV.apk assets/NOTICES.txt > ../release-assets/NOTICES.txt
+          test -s ../release-assets/LICENSE && test -s ../release-assets/NOTICES.txt
+          {
+            echo "Source workflow run: $SOURCE_RUN_ID"
+            echo "Source commit: $SOURCE_SHA"
+            echo "Package: dev.idroid.panel.radv"
+            echo "Version code: 1296"
+            echo "Signer SHA-256: $ACTUAL_CERT"
+            sha256sum iDroid-RADV.apk
+          } | tee ../release-assets/VERIFICATION.txt
+      - name: Create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=radv-xclipse-v0.1.0
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release tag $TAG already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "iDroid RADV Xclipse Experimental v0.1" \
+            --prerelease \
+            --notes-file docs/releases/radv-xclipse-v0.1.0.md \
+            build/release-assets/iDroid-RADV.apk \
+            build/release-assets/iDroid-RADV.apk.sha256 \
+            build/release-assets/LICENSE \
+            build/release-assets/NOTICES.txt \
+            build/release-assets/VERIFICATION.txt
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,tagName,isPrerelease,url,assets
