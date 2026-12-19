@@ -62,6 +62,7 @@ final class Gpu {
     static final String PANVK = "libvulkan_panfrost.so";
     static final String RADV = "libvulkan.radeon.so";
     private static final String SHIM = "libidroid_vulkan.so";
+    private static final String EXPERIMENTAL_APP_ID = "dev.idroid.panel.radv";
     /** Beside the root: the driver the last host that took a device had ("system", "turnip", "panvk"). */
     static final String DRIVER = "gpu-driver";
 
@@ -431,6 +432,8 @@ final class Gpu {
         List<String> command(String libs, File host, TurnipMode turnip) {
             List<String> cmd = new ArrayList<>();
             cmd.add(host.getPath());
+            if (runtimeDiagnosticsEnabled(BuildConfig.APPLICATION_ID))
+                Collections.addAll(cmd, "--env", "IDROID_VULKAN_DIAGNOSTICS=1");
             cmd.addAll(driver(libs, driver, turnip));
             if (adapt) cmd.add("--adapt");
             return cmd;
@@ -651,6 +654,128 @@ final class Gpu {
         return o;
     }
 
+    static boolean hasRuntimeDiagnostics() {
+        return runtimeDiagnosticsEnabled(BuildConfig.APPLICATION_ID);
+    }
+
+    static boolean runtimeDiagnosticsEnabled(String appId) {
+        return EXPERIMENTAL_APP_ID.equals(appId);
+    }
+
+    /** Last successfully initialized Vulkan device reported by the experimental GPU host. */
+    static final class RuntimeDiagnostic {
+        final String selectedDriver;
+        final String activeDriver;
+        final String gpu;
+        final String api;
+        final String status;
+        final String reason;
+        final String driverPath;
+
+        RuntimeDiagnostic(String selectedDriver, String activeDriver, String gpu, String api,
+                String status, String reason, String driverPath) {
+            this.selectedDriver = selectedDriver;
+            this.activeDriver = activeDriver;
+            this.gpu = gpu;
+            this.api = api;
+            this.status = status;
+            this.reason = reason;
+            this.driverPath = driverPath;
+        }
+    }
+
+    static RuntimeDiagnostic runtimeDiagnostic(Context c) {
+        return runtimeDiagnostic(c, false);
+    }
+
+    static RuntimeDiagnostic runtimeDiagnostic(Context c, boolean probe) {
+        File log = new File(Kernel.home(c), probe ? "gpu-probe.log" : "gpu-host.log");
+        StringBuilder text = new StringBuilder();
+        try (RandomAccessFile file = new RandomAccessFile(log, "r")) {
+            long start = Math.max(0, file.length() - 262144);
+            file.seek(start);
+            byte[] data = new byte[(int) (file.length() - start)];
+            file.readFully(data);
+            text.append(new String(data, StandardCharsets.UTF_8));
+        } catch (IOException ignored) { }
+        return parseRuntimeDiagnostic(DriverMode.current(c), text.toString());
+    }
+
+    static RuntimeDiagnostic parseRuntimeDiagnostic(DriverMode selected, String log) {
+        String requested = null, path = null, pendingDriver = null, pendingGpu = null, pendingApi = null;
+        String pendingDriverId = null, activeDriverId = null;
+        String active = null, gpu = null, api = null, reason = null;
+        boolean failed = false;
+        if (log != null) for (String line : log.split("\\n")) {
+            String trimmed = line.trim();
+            if (trimmed.contains("device is below the runtime floor: it lacks")
+                    || trimmed.contains("device is below the runtime's floor: it lacks"))
+                reason = trimmed;
+            if (!line.startsWith("IDROID_GPU_DIAG|")) continue;
+            String event = null, result = null;
+            String driverId = null;
+            String driverName = null, gpuName = null, version = null;
+            for (String part : line.split("\\|")) {
+                int equals = part.indexOf('=');
+                if (equals <= 0) continue;
+                String key = part.substring(0, equals), value = part.substring(equals + 1);
+                switch (key) {
+                    case "event": event = value; break;
+                    case "result": result = value; break;
+                    case "driver_id": driverId = value; break;
+                    case "driver": requested = value; break;
+                    case "driver_dir": path = value; break;
+                    case "driver_name": driverName = value; break;
+                    case "gpu_name": gpuName = value; break;
+                    case "api": version = value; break;
+                    case "reason": if (!"initialized".equals(value)) reason = value; break;
+                    default: break;
+                }
+            }
+            if ("device_identity".equals(event)) {
+                pendingDriver = driverName;
+                pendingGpu = gpuName;
+                pendingApi = version;
+                pendingDriverId = driverId;
+            } else if ("device".equals(event)) {
+                if ("0".equals(result)) {
+                    active = pendingDriver;
+                    gpu = pendingGpu;
+                    api = pendingApi;
+                    activeDriverId = pendingDriverId;
+                    failed = false;
+                } else failed = true;
+            } else if (("instance".equals(event) || "physical_devices".equals(event))
+                    && result != null && !"0".equals(result)) {
+                failed = true;
+                reason = "Vulkan " + event + " returned " + result;
+            }
+        }
+        String selectedName = selected.name();
+        String actualName = active != null ? active : "Unknown";
+        if ("3".equals(activeDriverId)) actualName = "RADV Xclipse (" + actualName + ")";
+        boolean mesaDriver = "3".equals(activeDriverId) || "18".equals(activeDriverId)
+                || "20".equals(activeDriverId) || containsIgnoreCase(active, "Mesa RADV")
+                || containsIgnoreCase(active, "PanVK") || containsIgnoreCase(active, "Turnip");
+        boolean match = selected == DriverMode.AUTO || (selected == DriverMode.SYSTEM && !mesaDriver)
+                || (selected == DriverMode.RADV && ("3".equals(activeDriverId) || containsIgnoreCase(active, "RADV")))
+                || (selected == DriverMode.PANVK && ("20".equals(activeDriverId) || containsIgnoreCase(active, "PanVK")))
+                || (selected == DriverMode.TURNIP && ("18".equals(activeDriverId) || containsIgnoreCase(active, "Turnip")));
+        String status = active == null ? failed ? "Failed" : "Initializing" : match ? "Active" : "Fallback";
+        if (active != null && !match && reason == null)
+            reason = "selected " + selected.name() + " but Vulkan initialized " + actualName;
+        if (requested != null && !"system".equals(requested) && path != null
+                && !"(system)".equals(path)) path = path + "/" + requested;
+        else if (path == null) path = "Unknown";
+        return new RuntimeDiagnostic(selectedName, actualName, gpu != null ? gpu : "Unknown",
+                api != null ? api : "Unknown", status, reason, path);
+    }
+
+    private static boolean containsIgnoreCase(String value, String part) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT)
+                .contains(part.toLowerCase(java.util.Locale.ROOT));
+    }
+
     static String formatRecord(Attempt a, String stamp, boolean persistMode) {
         String mode = persistMode ? a.mode() : "";
         return a.driver.id + "\n" + stamp + "\n" + (mode.isEmpty() ? "" : mode + "\n");
@@ -750,7 +875,8 @@ final class Gpu {
                     if (!line.contains(FLOOR) && !line.contains(FLOOR_ALT)
                             && !line.startsWith("gpu-host:")
                             && !line.startsWith("vulkan_adapt:")
-                            && !line.startsWith("libidroid_vulkan:")) continue;
+                            && !line.startsWith("libidroid_vulkan:")
+                            && !line.startsWith("IDROID_GPU_DIAG|")) continue;
                     int limit = Math.min(1024, 4096 - detail.length() - (detail.length() > 0 ? 1 : 0));
                     if (limit < 2) break;
                     if (detail.length() > 0) detail.append('\n');

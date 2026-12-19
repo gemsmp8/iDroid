@@ -4047,6 +4047,8 @@ static void start_binder_pool() {
 
 // True when an extension-filter override is explicitly requested.
 static bool extension_filter_requested() {
+  const char* diagnostics = getenv("IDROID_VULKAN_DIAGNOSTICS");
+  if (diagnostics && !strcmp(diagnostics, "1")) return true;
   const char* list = getenv("IDROID_VULKAN_HIDE_EXTENSIONS");
   for (const char* p = list; p && *p; p++) {
     if (*p != ',' && *p != ' ' && *p != '\t') return true;

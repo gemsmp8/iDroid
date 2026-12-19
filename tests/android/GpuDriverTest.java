@@ -205,6 +205,11 @@ public class GpuDriverTest {
                 || !radvCommand.contains("--driver")
                 || radvCommand.contains("TU_DEBUG=noubwc"))
             throw new AssertionError("RADV command must not inherit Turnip options: " + radvCommand);
+        if (Gpu.runtimeDiagnosticsEnabled("dev.idroid.panel.radv")
+                != radvCommand.contains("IDROID_VULKAN_DIAGNOSTICS=1")
+                || Gpu.runtimeDiagnosticsEnabled("dev.idroid.panel")
+                || Gpu.runtimeDiagnosticsEnabled(null))
+            throw new AssertionError("diagnostics must be limited to the experimental package");
         // Auto tries the device's own driver first on a first boot or after a stale record.
         if (!Gpu.orderDrivers(bundled, Gpu.DriverMode.AUTO, false,
                 java.util.Collections.emptyList(), "current")
@@ -274,6 +279,35 @@ public class GpuDriverTest {
         if (Gpu.includePanvk(true, false, Gpu.DriverMode.AUTO)) throw new AssertionError("non-Mali auto");
         if (!Gpu.includePanvk(true, false, Gpu.DriverMode.PANVK)) throw new AssertionError("chosen PanVK");
         if (Gpu.includePanvk(false, true, Gpu.DriverMode.AUTO)) throw new AssertionError("unpackaged PanVK");
+    }
+
+    private static void checkRuntimeDiagnostics() {
+        String radv = "IDROID_GPU_DIAG|event=request|driver=libvulkan.radeon.so|driver_dir=/data/app/radv/lib\n"
+                + "IDROID_GPU_DIAG|event=instance|result=0|api=1.2.0|extensions=2\n"
+                + "IDROID_GPU_DIAG|event=physical_devices|result=0|count=1\n"
+                + "IDROID_GPU_DIAG|event=device_identity|driver_id=3|driver_name=Mesa RADV|gpu_name=AMD Xclipse 920|api=1.4.0\n"
+                + "IDROID_GPU_DIAG|event=device|result=0|reason=initialized\n";
+        Gpu.RuntimeDiagnostic active = Gpu.parseRuntimeDiagnostic(Gpu.DriverMode.RADV, radv);
+        if (!"Active".equals(active.status) || !active.activeDriver.contains("RADV Xclipse")
+                || !"AMD Xclipse 920".equals(active.gpu) || !"1.4.0".equals(active.api)
+                || !active.driverPath.endsWith("/lib/libvulkan.radeon.so"))
+            throw new AssertionError("RADV identity should be active: " + active.status + "/" + active.activeDriver);
+
+        String fallback = "IDROID_GPU_DIAG|event=request|driver=libvulkan.radeon.so|driver_dir=/data/app/radv/lib\n"
+                + "IDROID_GPU_DIAG|event=device_identity|driver_id=0|driver_name=Samsung Vulkan|gpu_name=Xclipse 920|api=1.1.0\n"
+                + "IDROID_GPU_DIAG|event=device|result=-9|reason=driver_identity_mismatch\n"
+                + "IDROID_GPU_DIAG|event=request|driver=system|driver_dir=(system)|hook_dir=(none)\n"
+                + "IDROID_GPU_DIAG|event=device_identity|driver_id=0|driver_name=Samsung Vulkan|gpu_name=Xclipse 920|api=1.1.0\n"
+                + "IDROID_GPU_DIAG|event=device|result=0|reason=initialized\n";
+        Gpu.RuntimeDiagnostic actual = Gpu.parseRuntimeDiagnostic(Gpu.DriverMode.RADV, fallback);
+        if (!"Fallback".equals(actual.status) || !"Samsung Vulkan".equals(actual.activeDriver)
+                || !"driver_identity_mismatch".equals(actual.reason))
+            throw new AssertionError("system fallback must not be reported as RADV: " + actual.status + "/" + actual.reason);
+
+        Gpu.RuntimeDiagnostic failed = Gpu.parseRuntimeDiagnostic(Gpu.DriverMode.RADV,
+                "IDROID_GPU_DIAG|event=instance|result=-7|api=1.4.0|extensions=1\n");
+        if (!"Failed".equals(failed.status) || !failed.reason.contains("instance"))
+            throw new AssertionError("instance failure should be visible: " + failed.status + "/" + failed.reason);
     }
 
     private static void checkDriverCache(File home) throws Exception {
@@ -423,6 +457,7 @@ public class GpuDriverTest {
 
     public static void main(String[] args) throws Exception {
         checkDriverPolicy();
+        checkRuntimeDiagnostics();
         checkProbeMessages();
         checkAttempts();
         checkDriverOrder();

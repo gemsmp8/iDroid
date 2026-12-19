@@ -300,6 +300,11 @@
     <string name="settings_gpu_driver_panvk">PanVK</string>
     <string name="settings_gpu_driver_radv">RADV Xclipse</string>
     <string name="settings_gpu_driver_system">System</string>
+    <string name="settings_gpu_diagnostics">Run GPU diagnostic</string>
+    <string name="settings_gpu_diagnostics_detail">Initialize Vulkan in a temporary host without booting iOS</string>
+    <string name="settings_gpu_diagnostics_running">Checking Vulkan driver…</string>
+    <string name="settings_gpu_diagnostics_no_error">No additional failure reason was logged</string>
+    <string name="settings_gpu_diagnostics_report">Selected Driver: %1$s\nActive Driver: %2$s\nGPU: %3$s\nVulkan API: %4$s\nStatus: %5$s\nReason: %6$s\n\nProbe outcome and host log:\n%7$s</string>
     <string name="settings_turnip_mode">Turnip GPU Mode</string>
     <string name="settings_turnip_detail">%1$s</string>
     <string name="settings_turnip_safe">Safe (No UBWC)</string>

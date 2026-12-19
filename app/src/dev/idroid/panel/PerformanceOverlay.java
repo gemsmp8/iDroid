@@ -155,6 +155,10 @@ final class PerformanceOverlay extends TextView {
     }
 
     private String readDriver() {
+        if (Gpu.hasRuntimeDiagnostics()) {
+            Gpu.RuntimeDiagnostic diagnostic = Gpu.runtimeDiagnostic(getContext());
+            return "Unknown".equals(diagnostic.activeDriver) ? null : diagnostic.activeDriver;
+        }
         List<String> record = Kernel.lines(new File(Kernel.home(getContext()), Gpu.DRIVER));
         return !record.isEmpty() ? record.get(0).trim() : null;
     }
@@ -221,11 +225,22 @@ final class PerformanceOverlay extends TextView {
     private void renderWaiting(PanelView.PerformanceSnapshot state) {
         String first = String.format(Locale.US, "Deliv -- | %s | %s",
                 formatMode(modeHz()), state.connected ? "sampling" : "offline");
-        setText(first + "\n" + secondLine(state));
+        setText(first + "\n" + secondLine(state) + runtimeDriverLines());
     }
 
     private void renderSample(Sample s, PanelView.PerformanceSnapshot state) {
-        setText(formatFirstLine(s, modeHz()) + "\n" + secondLine(state));
+        setText(formatFirstLine(s, modeHz()) + "\n" + secondLine(state) + runtimeDriverLines());
+    }
+
+    private String runtimeDriverLines() {
+        if (!Gpu.hasRuntimeDiagnostics()) return "";
+        Gpu.RuntimeDiagnostic d = Gpu.runtimeDiagnostic(getContext());
+        Gpu.DriverMode selected = Gpu.DriverMode.current(getContext());
+        String out = "\nSelected Driver: " + getContext().getString(selected.label)
+                + "\nActive Driver: " + d.activeDriver
+                + "\nGPU: " + d.gpu + " (Vulkan " + d.api + ")"
+                + "\nStatus: " + d.status;
+        return d.reason != null && !d.reason.isEmpty() ? out + "\nReason: " + d.reason : out;
     }
 
     private static String secondLine(PanelView.PerformanceSnapshot state) {

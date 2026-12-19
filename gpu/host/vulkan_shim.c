@@ -40,9 +40,48 @@
 static PFN_vkGetInstanceProcAddr target;
 static PFN_vkGetPhysicalDeviceProperties2 real_get_props2;
 static PFN_vkCreateDevice real_create_device;
+static PFN_vkCreateInstance real_create_instance;
+static PFN_vkEnumeratePhysicalDevices real_enumerate_physical_devices;
 static PFN_vkEnumerateDeviceExtensionProperties real_enum_device_ext;
 static VkDriverId require_driver_id;
+static int diagnostics_enabled;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+static const char* driver_id_name(VkDriverId id) {
+    switch (id) {
+        case VK_DRIVER_ID_MESA_RADV: return "VK_DRIVER_ID_MESA_RADV";
+        case VK_DRIVER_ID_MESA_TURNIP: return "VK_DRIVER_ID_MESA_TURNIP";
+        case VK_DRIVER_ID_MESA_PANVK: return "VK_DRIVER_ID_MESA_PANVK";
+        default: return "VK_DRIVER_ID_OTHER";
+    }
+}
+
+static VkResult VKAPI_CALL diagnostic_create_instance(const VkInstanceCreateInfo* info,
+                                                       const VkAllocationCallbacks* alloc,
+                                                       VkInstance* instance) {
+    VkResult result = real_create_instance(info, alloc, instance);
+    if (diagnostics_enabled) {
+        uint32_t api = info && info->pApplicationInfo ? info->pApplicationInfo->apiVersion : 0;
+        fprintf(stderr,
+                "IDROID_GPU_DIAG|event=instance|result=%d|api=%u.%u.%u|extensions=%u\n",
+                result, VK_VERSION_MAJOR(api), VK_VERSION_MINOR(api), VK_VERSION_PATCH(api),
+                info ? info->enabledExtensionCount : 0);
+        if (info) for (uint32_t i = 0; i < info->enabledExtensionCount; ++i)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=instance_extension|name=%s\n",
+                    info->ppEnabledExtensionNames[i]);
+    }
+    return result;
+}
+
+static VkResult VKAPI_CALL diagnostic_enumerate_physical_devices(VkInstance instance,
+                                                                  uint32_t* count,
+                                                                  VkPhysicalDevice* devices) {
+    VkResult result = real_enumerate_physical_devices(instance, count, devices);
+    if (diagnostics_enabled)
+        fprintf(stderr, "IDROID_GPU_DIAG|event=physical_devices|result=%d|count=%u\n",
+                result, count ? *count : 0);
+    return result;
+}
 
 
 static VkResult VKAPI_CALL shim_enumerate_device_extension_properties(
@@ -64,6 +103,9 @@ static VkResult VKAPI_CALL shim_enumerate_device_extension_properties(
     uint32_t filtered = 0;
     for (uint32_t i = 0; i < got; i++)
         if (!is_hidden_extension(tmp[i].extensionName)) filtered++;
+    if (diagnostics_enabled)
+        fprintf(stderr, "IDROID_GPU_DIAG|event=device_extensions|result=%d|available=%u|visible=%u\n",
+                r, got, filtered);
     if (!out) {
         *n = filtered;
     } else {
@@ -78,6 +120,31 @@ static VkResult VKAPI_CALL shim_enumerate_device_extension_properties(
     }
     free(tmp);
     return r;
+}
+
+static void diagnostic_missing_extensions(VkPhysicalDevice pd, const VkDeviceCreateInfo* info) {
+    if (!diagnostics_enabled || !info || !real_enum_device_ext) return;
+    uint32_t total = 0;
+    if (real_enum_device_ext(pd, NULL, &total, NULL) != VK_SUCCESS || total == 0) return;
+    VkExtensionProperties* available = (VkExtensionProperties*)malloc(total * sizeof(*available));
+    if (!available) return;
+    uint32_t count = total;
+    VkResult result = real_enum_device_ext(pd, NULL, &count, available);
+    if (result == VK_SUCCESS || result == VK_INCOMPLETE) {
+        for (uint32_t wanted = 0; wanted < info->enabledExtensionCount; ++wanted) {
+            int found = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                if (!strcmp(info->ppEnabledExtensionNames[wanted], available[i].extensionName)) {
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found)
+                fprintf(stderr, "IDROID_GPU_DIAG|event=missing_extension|name=%s\n",
+                        info->ppEnabledExtensionNames[wanted]);
+        }
+    }
+    free(available);
 }
 
 #if defined(__LP64__)
@@ -129,11 +196,16 @@ static void open_loader(void) {
     const char* dir = getenv("IDROID_VULKAN_DRIVER_DIR");
     const char* hooks = getenv("IDROID_VULKAN_HOOK_DIR");
     const char* name = getenv("IDROID_VULKAN_DRIVER_NAME");
-    if (!name) name = "libvulkan_freedreno.so";
+    diagnostics_enabled = getenv("IDROID_VULKAN_DIAGNOSTICS") != NULL
+                          && strcmp(getenv("IDROID_VULKAN_DIAGNOSTICS"), "1") == 0;
+    if (!name) name = dir ? "libvulkan_freedreno.so" : "system";
     int require_panvk = strcmp(name, "libvulkan_panfrost.so") == 0;
     if (require_panvk) require_driver_id = VK_DRIVER_ID_MESA_PANVK;
     else if (strcmp(name, "libvulkan.radeon.so") == 0)
         require_driver_id = VK_DRIVER_ID_MESA_RADV;
+    if (diagnostics_enabled)
+        fprintf(stderr, "IDROID_GPU_DIAG|event=request|driver=%s|driver_dir=%s|hook_dir=%s\n",
+                name, dir ? dir : "(system)", hooks ? hooks : "(none)");
     load_hidden_extensions(require_panvk);
     void* loader = NULL;
     if (dir && hooks)
@@ -141,11 +213,18 @@ static void open_loader(void) {
                                             name, NULL, NULL);
     if (loader) {
         fprintf(stderr, "libidroid_vulkan: custom driver request %s%s reached Vulkan loader; identity is checked at device creation\n", dir, name);
+        if (diagnostics_enabled)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=loader|platform_loader=adrenotools|custom_driver=unverified\n");
     } else {
         if (dir) fprintf(stderr, "libidroid_vulkan: no driver %s%s: the system's\n", dir, name);
+        if (diagnostics_enabled)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=fallback|reason=custom_loader_unavailable|source=system\n");
         loader = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     }
     if (loader) target = (PFN_vkGetInstanceProcAddr)dlsym(loader, "vkGetInstanceProcAddr");
+    if (diagnostics_enabled)
+        fprintf(stderr, "IDROID_GPU_DIAG|event=loader_entrypoint|result=%s\n",
+                target ? "found" : "missing");
     if (target) target = vulkan_adapt(target);
 }
 
@@ -156,7 +235,13 @@ static VkResult VKAPI_CALL verify_custom_create_device(VkPhysicalDevice phys,
                                                         const VkDeviceCreateInfo* info,
                                                         const VkAllocationCallbacks* alloc,
                                                         VkDevice* dev) {
-    if (!real_get_props2) return VK_ERROR_INCOMPATIBLE_DRIVER;
+    if (!real_get_props2 && require_driver_id != 0) {
+        if (diagnostics_enabled)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=device|result=%d|reason=driver_properties_unavailable\n",
+                    VK_ERROR_INCOMPATIBLE_DRIVER);
+        return VK_ERROR_INCOMPATIBLE_DRIVER;
+    }
+    if (real_get_props2) {
     VkPhysicalDeviceDriverProperties drv = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
     };
@@ -165,14 +250,40 @@ static VkResult VKAPI_CALL verify_custom_create_device(VkPhysicalDevice phys,
         .pNext = &drv,
     };
     real_get_props2(phys, &props);
-    if (drv.driverID != VK_DRIVER_ID_MESA_PANVK) {
+    if (diagnostics_enabled)
+        fprintf(stderr,
+                "IDROID_GPU_DIAG|event=device_identity|driver_id=%u|driver_id_name=%s|driver_name=%s|gpu_name=%s|vendor_id=%04x|device_id=%04x|api=%u.%u.%u\n",
+                (unsigned)drv.driverID, driver_id_name(drv.driverID), drv.driverName, props.properties.deviceName,
+                props.properties.vendorID, props.properties.deviceID,
+                VK_VERSION_MAJOR(props.properties.apiVersion),
+                VK_VERSION_MINOR(props.properties.apiVersion),
+                VK_VERSION_PATCH(props.properties.apiVersion));
+    if (require_driver_id != 0 && drv.driverID != require_driver_id) {
         fprintf(stderr,
                 "libidroid_vulkan: expected Vulkan driverID %u, got driverID %u (%s / %s); refusing custom-driver attempt\n",
                 (unsigned)require_driver_id, (unsigned)drv.driverID,
                 drv.driverName, props.properties.deviceName);
+        if (diagnostics_enabled)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=device|result=%d|reason=driver_identity_mismatch\n",
+                    VK_ERROR_INCOMPATIBLE_DRIVER);
         return VK_ERROR_INCOMPATIBLE_DRIVER;
     }
-    return real_create_device(phys, info, alloc, dev);
+    } else if (diagnostics_enabled) {
+        fprintf(stderr, "IDROID_GPU_DIAG|event=device_identity|result=unavailable|reason=vkGetPhysicalDeviceProperties2_missing\n");
+    }
+    if (diagnostics_enabled && info) {
+        fprintf(stderr, "IDROID_GPU_DIAG|event=device_request|extensions=%u\n",
+                info->enabledExtensionCount);
+        for (uint32_t i = 0; i < info->enabledExtensionCount; ++i)
+            fprintf(stderr, "IDROID_GPU_DIAG|event=device_extension|name=%s\n",
+                    info->ppEnabledExtensionNames[i]);
+        diagnostic_missing_extensions(phys, info);
+    }
+    VkResult result = real_create_device(phys, info, alloc, dev);
+    if (diagnostics_enabled)
+        fprintf(stderr, "IDROID_GPU_DIAG|event=device|result=%d|reason=%s\n", result,
+                result == VK_SUCCESS ? "initialized" : "vkCreateDevice_failed");
+    return result;
 }
 
 __attribute__((visibility("default"))) PFN_vkVoidFunction VKAPI_CALL
@@ -185,11 +296,23 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
         real_enum_device_ext = (PFN_vkEnumerateDeviceExtensionProperties)fn;
         return (PFN_vkVoidFunction)shim_enumerate_device_extension_properties;
     }
-    if (require_driver_id != 0 && fn && name && strcmp(name, "vkCreateDevice") == 0) {
+    if (diagnostics_enabled && fn && name && strcmp(name, "vkCreateInstance") == 0) {
+        real_create_instance = (PFN_vkCreateInstance)fn;
+        return (PFN_vkVoidFunction)diagnostic_create_instance;
+    }
+    if (diagnostics_enabled && fn && name && strcmp(name, "vkEnumeratePhysicalDevices") == 0) {
+        real_enumerate_physical_devices = (PFN_vkEnumeratePhysicalDevices)fn;
+        return (PFN_vkVoidFunction)diagnostic_enumerate_physical_devices;
+    }
+    if ((require_driver_id != 0 || diagnostics_enabled) && fn && name && strcmp(name, "vkCreateDevice") == 0) {
         real_create_device = (PFN_vkCreateDevice)fn;
         real_get_props2 =
             (PFN_vkGetPhysicalDeviceProperties2)target(instance, "vkGetPhysicalDeviceProperties2");
         return (PFN_vkVoidFunction)verify_custom_create_device;
+    }
+    if (diagnostics_enabled && fn && name && strcmp(name, "vkEnumerateDeviceExtensionProperties") == 0) {
+        real_enum_device_ext = (PFN_vkEnumerateDeviceExtensionProperties)fn;
+        return (PFN_vkVoidFunction)shim_enumerate_device_extension_properties;
     }
     return fn;
 }

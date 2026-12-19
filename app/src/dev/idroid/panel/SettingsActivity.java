@@ -1007,6 +1007,10 @@ public final class SettingsActivity extends Activity {
                             R.drawable.ic_ui_home_display, indigo);
                 }
             }
+            if (Gpu.hasRuntimeDiagnostics())
+                indexSetting(R.string.settings_gpu_diagnostics,
+                        "gpu vulkan driver diagnostic probe initialization device extensions features 显卡 驱动 诊断",
+                        Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
             indexSetting(R.string.settings_advanced_graphics,
                     "advanced graphics gpu vulkan 高级 图形 显卡 渲染", Page.DISPLAY,
                     R.drawable.ic_ui_home_display, indigo);
@@ -1508,8 +1512,40 @@ public final class SettingsActivity extends Activity {
                 ui.row(gpu, getString(R.string.settings_turnip_mode),
                         getString(R.string.settings_turnip_detail, getString(mode.label)),
                         R.string.settings_turnip_help, v -> chooseTurnipMode(mode));
+            if (Gpu.hasRuntimeDiagnostics())
+                ui.row(gpu, getString(R.string.settings_gpu_diagnostics),
+                        getString(R.string.settings_gpu_diagnostics_detail),
+                        v -> runGpuDiagnostics());
             ui.footer(gpu, Device.current(this).words(getString(R.string.display_next_boot)));
         }
+    }
+
+    /** Runs the GPU startup check in a temporary host; it does not boot or reinstall iOS. */
+    private void runGpuDiagnostics() {
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setMessage(getString(R.string.settings_gpu_diagnostics_running));
+        progress.setCancelable(false);
+        progress.show();
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            Gpu.Probe outcome = Gpu.probe(app);
+            String details = Gpu.probeDetail(app, outcome);
+            Gpu.RuntimeDiagnostic diagnostic = Gpu.runtimeDiagnostic(app, true);
+            String report = getString(R.string.settings_gpu_diagnostics_report,
+                    getString(Gpu.DriverMode.current(app).label), diagnostic.activeDriver,
+                    diagnostic.gpu, diagnostic.api, diagnostic.status,
+                    diagnostic.reason != null ? diagnostic.reason : getString(R.string.settings_gpu_diagnostics_no_error),
+                    details);
+            runOnUiThread(() -> {
+                if (progress.isShowing()) progress.dismiss();
+                if (!isFinishing() && !isDestroyed())
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle(R.string.settings_gpu_diagnostics)
+                            .setMessage(report)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+            });
+        }, "gpu-diagnostics").start();
     }
 
     private void controls() {

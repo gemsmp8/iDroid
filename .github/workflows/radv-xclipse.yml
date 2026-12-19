@@ -150,6 +150,20 @@ jobs:
         with:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
+      - name: Restore persistent experimental signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RADV_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RADV_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RADV_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RADV_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Configure ANDROID_RADV_KEYSTORE, ANDROID_RADV_KEYSTORE_PASSWORD, ANDROID_RADV_KEY_ALIAS, and ANDROID_RADV_KEY_PASSWORD to sign update-compatible experimental APKs."
+            exit 1
+          fi
+          mkdir -p build
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > build/radv-signing.keystore
+          chmod 600 build/radv-signing.keystore
       - name: Guest bundle and kernel
         run: |
           tar -xf build/ios/ios.tar -C build
@@ -177,14 +191,14 @@ jobs:
           cat build/radv-artifact/NOTICE.txt >> build/gpu/driver/LICENSES.txt
           mkdir -p build/gpu/radv-probe
           cp build/radv-artifact/radv-probe build/gpu/radv-probe/radv-probe
-          keytool -genkeypair -keystore build/radv-debug.keystore -storepass android \
-            -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname 'CN=iDroid RADV experimental' >/dev/null 2>&1
       - name: Build and verify iDroid RADV APK
         env:
           APP_ID: dev.idroid.panel.radv
           APP_LABEL: iDroid RADV
-          ANDROID_KEYSTORE_PATH: build/radv-debug.keystore
+          ANDROID_KEYSTORE_PATH: build/radv-signing.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RADV_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_RADV_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_RADV_KEY_PASSWORD }}
         run: |
           scripts/build-apk.sh | tee build/radv-apk.log
           APK=build/apk/idroid.apk
@@ -199,6 +213,10 @@ jobs:
           done
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml \
             > build/radv-manifest.txt
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump xmltree "$APK" res/xml/shortcuts.xml \
+            > build/radv-shortcut.txt
+          grep -q 'dev.idroid.panel.radv' build/radv-shortcut.txt
+          grep -q 'dev.idroid.panel.SettingsActivity' build/radv-shortcut.txt
           for authority in dev.idroid.panel.radv.logs dev.idroid.panel.radv.privilege \
               dev.idroid.panel.radv.shizuku dev.idroid.panel.radv.files; do
             grep -q "$authority" build/radv-manifest.txt || {
@@ -207,6 +225,14 @@ jobs:
           done
           grep -q 'assets/gpu/radv-xclipse/meta.json' build/radv-apk-contents.txt
           grep -q "native-code: 'arm64-v8a'" build/radv-badging.txt
+          VERSION_CODE=$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" build/radv-badging.txt | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" > build/radv-certificate.txt
+          CERT_SHA256=$(sed -n 's/.*certificate SHA-256 digest: //p' build/radv-certificate.txt | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test -n "$VERSION_CODE" && test -n "$CERT_SHA256"
+          echo "APK package: dev.idroid.panel.radv"
+          echo "APK version code: $VERSION_CODE"
+          echo "APK signer SHA-256: $CERT_SHA256"
+          echo "Update behavior: adb install -r preserves app data when the installed package name and signer certificate match."
           mkdir -p build/gpu-tests
           javac --release 8 -Xlint:-options \
             -cp "build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
@@ -215,6 +241,7 @@ jobs:
             dev.idroid.panel.GpuDriverTest
           mkdir -p out
           cp "$APK" out/iDroid-RADV.apk
+          cp build/radv-certificate.txt out/iDroid-RADV-certificate.txt
           sha256sum out/iDroid-RADV.apk > out/iDroid-RADV.apk.sha256
       - uses: actions/upload-artifact@v7
         with:

@@ -129,11 +129,37 @@ Ubuntu jobs pin the v1.9.5 Android archive by SHA-256
 `fb3e499f9f15ace690423a983f07cb40d7288384895f64a286ba75aed141f216`, build the
 libadrenotools probe, and make the separately installable `iDroid RADV` APK. A macOS
 Xcode job builds only the existing iOS/Metal bundle outputs required by the complete
-iDroid APK. The experimental package ID is `dev.idroid.panel.radv`; provider
-authorities, private preferences/data, and signing key are separate from official
-iDroid. The workflow generates an independent signing key for its artifact. If that
-key is not configured as a persistent repository secret, a later run's APK will not
-update-install over a prior run and the experimental package must first be uninstalled.
+iDroid APK. The experimental package ID is `dev.idroid.panel.radv`; provider authorities and
+private preferences/data are separate from official iDroid. The launcher shortcut is
+built with this package ID so it opens the installed Settings activity. Android's
+normal `adb install -r` update retains app-private data, including downloaded images,
+extracted guest filesystems, guest user data, and settings; the app's upgrade path does
+not clear or reinstall those files.
+
+The old workflow generated a new debug signing key on every run. Its successful APK
+artifact (`iDroid-RADV-experimental`, Actions run `50513888539`) therefore cannot be
+updated in place by a new build: the old private key was ephemeral and was not
+retained. Do not try `adb install -r` with a differently signed APK, and do not
+uninstall the app as a workaround; that would remove its private iOS data. A
+certificate cannot be reconstructed from the APK. The updated workflow requires a
+persistent JKS configured in repository Actions secrets. Create a dedicated key once
+and back it up securely:
+
+```powershell
+keytool -genkeypair -v -keystore iDroid-RADV.jks -alias idroid-radv `
+  -keyalg RSA -keysize 3072 -validity 10000
+$bytes = [IO.File]::ReadAllBytes((Resolve-Path .\iDroid-RADV.jks))
+[Convert]::ToBase64String($bytes) | Set-Clipboard
+```
+
+In `gemsmp8/iDroid` → Settings → Secrets and variables → Actions, add
+`ANDROID_RADV_KEYSTORE` (base64 JKS), `ANDROID_RADV_KEYSTORE_PASSWORD`,
+`ANDROID_RADV_KEY_ALIAS` (`idroid-radv`), and `ANDROID_RADV_KEY_PASSWORD`. Future
+workflow artifacts will use that signer, and CI prints its certificate SHA-256
+fingerprint. The signing key must match the installed APK exactly for `adb install -r`
+to succeed. The currently installed ephemeral-signed APK is not updateable with a new
+signer while preserving app data. Keep it installed until its original signing key is
+recovered or its data is backed up and a migration plan is chosen.
 
 On a Windows machine with ADB installed and USB debugging authorized, run:
 
@@ -141,11 +167,16 @@ On a Windows machine with ADB installed and USB debugging authorized, run:
 .\scripts\test-radv-xclipse.ps1 -ArtifactDirectory C:\path\to\downloaded-artifacts
 ```
 
-The rollback command removes only the experimental package and its private data:
+Only install an update with `adb install -r iDroid-RADV.apk` after confirming its
+signer fingerprint matches the installed package's signer. Do not uninstall or clear
+app data while the app contains the only copy of the iOS guest data.
 
-```powershell
-adb uninstall dev.idroid.panel.radv
-```
+The experimental Settings screen includes **Run GPU diagnostic**. Its result and the
+`IDROID_GPU_DIAG|` events distinguish the selected driver from the active Vulkan
+driver. Active RADV requires successful Vulkan device creation and RADV's driver ID;
+a Samsung device after a RADV request is shown as fallback with its reason. The
+performance overlay likewise reports selected/active driver, physical-device name,
+API version, and status. Diagnostic logging is enabled only in the experimental app.
 
 ## Observed release binary
 
@@ -166,12 +197,15 @@ RADV archive.
 ## Validation status and remaining blockers
 
 The probe passed a host C++20 syntax check against the RADV and libadrenotools headers,
-and the build script passed `bash -n`. The pinned shim build was attempted but stopped
-because CMake is unavailable. The workspace also has no Android NDK/SDK or connected
-device (`adb` is unavailable), so the Android executable and APK could not be built or
-run here. The workflow and PowerShell harness are committed as source but have not
-been executed by GitHub Actions. Therefore RADV initialization remains
-**unverified**. The first required
+and the build script passed `bash -n`. The shim's RADV identity comparison is corrected
+to compare against the requested driver ID (the prior code compared every custom
+driver against PanVK). The pinned shim build was attempted but stopped because CMake
+is unavailable. The workspace also has no Android NDK/SDK or connected device
+(`adb` is unavailable), so the Android executable and APK could not be built or run
+here. The prior successful GitHub Actions run predates these fixes; they still require
+a new workflow run. The updated APK job intentionally stops until persistent signing
+secrets are configured. Therefore the changes and RADV initialization remain
+**unverified on device**. The first required
 runtime check is the probe on Android 16 under a normal app UID. If it passes, next
 verify iDroid's AHardwareBuffer swapchain/gralloc modifiers, sync fences, required
 Vulkan feature floor, and stable sustained rendering before exposing a user-facing

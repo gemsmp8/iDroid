@@ -54,6 +54,11 @@ sed -e 's/android:name="\./android:name="dev.idroid.panel./g' \
   -e "s/android:authorities=\"dev.idroid.panel./android:authorities=\"$APP_ID./g" \
   -e "s/android:label=\"iDroid\"/android:label=\"$APP_LABEL\"/" \
   app/AndroidManifest.xml > "$MANIFEST"
+RES="$O/res-src"
+mkdir -p "$RES"
+cp -R app/res/. "$RES/"
+sed -i "s|android:targetPackage=\"dev.idroid.panel\"|android:targetPackage=\"$APP_ID\"|" \
+  "$RES/xml/shortcuts.xml"
 mkdir -p "$O/gen/dev/idroid/panel"
 cat > "$O/gen/dev/idroid/panel/BuildConfig.java" <<EOF
 package dev.idroid.panel;
@@ -62,7 +67,7 @@ final class BuildConfig {
   private BuildConfig() {}
 }
 EOF
-"$BT/aapt2" compile --dir app/res -o "$O/res.zip"
+"$BT/aapt2" compile --dir "$RES" -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode --rename-manifest-package "$APP_ID" \
   -o "$O/base.apk" -I "$JAR" --manifest "$MANIFEST" --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
@@ -261,6 +266,12 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 KS="${ANDROID_KEYSTORE_PATH:-build/debug.keystore}"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
-"$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
+KS_PASS="pass:android"
+KEY_PASS="pass:android"
+[ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || KS_PASS="env:ANDROID_KEYSTORE_PASSWORD"
+[ -z "${ANDROID_KEY_PASSWORD:-}" ] || KEY_PASS="env:ANDROID_KEY_PASSWORD"
+KEY_ALIAS="${ANDROID_KEY_ALIAS:-debug}"
+"$APKSIGNER" sign --ks "$KS" --ks-pass "$KS_PASS" --ks-key-alias "$KEY_ALIAS" \
+  --key-pass "$KEY_PASS" --out "$O/idroid.apk" "$O/aligned.apk"
 ls -l "$O/idroid.apk"
 echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"
