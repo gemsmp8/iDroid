@@ -1,0 +1,216 @@
+name: Experimental RADV Xclipse
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: 29.0.14206865
+  RADV_VERSION: v1.9.5
+  RADV_ASSET: radv-xclipse-27.0.0-devel-1fb017b.zip
+  RADV_SHA256: fb3e499f9f15ace690423a983f07cb40d7288384895f64a286ba75aed141f216
+  RVG_COMMITTED_METALLIBS: 1
+
+jobs:
+  ios-parts:
+    # Xcode is required only for the iOS Metal bundle; all Android and RADV work runs on Ubuntu.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Xcode SDK
+        run: xcrun --sdk iphoneos --show-sdk-version
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - name: Guest components
+        run: |
+          scripts/build-camera.sh
+          scripts/build-audio.sh
+          scripts/build-gamepad.sh
+          scripts/build-installer.sh
+          scripts/build-dns.sh
+          scripts/build-location.sh
+      - name: Metal bundles
+        run: |
+          scripts/gpu-sources.sh reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
+      - name: Pack iOS-only outputs
+        run: |
+          mkdir -p build/ios
+          tar -cf build/ios/ios.tar -C build camera guest-audio guest-audio-mac guest-gamepad \
+            guest-installer guest-dns guest-location gpu/bundle/reims-graphics.bundle \
+            gpu/bundle-watch/reims-graphics.bundle gpu/bundle-mac/reims-graphics.bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: radv-ios-parts
+          path: build/ios/ios.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  radv-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Android toolchain and native build tools
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" "ndk;$NDK_VERSION" "platforms;android-37" "build-tools;37.0.0" "cmake;3.31.6" >/dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake ninja-build unzip
+      - name: Fetch and verify official RADV Android release
+        run: |
+          URL="https://github.com/JimVulkan/radv-xclipse/releases/download/$RADV_VERSION/$RADV_ASSET"
+          curl --fail --location --retry 3 "$URL" -o "$RUNNER_TEMP/$RADV_ASSET"
+          printf '%s  %s\n' "$RADV_SHA256" "$RUNNER_TEMP/$RADV_ASSET" | sha256sum --check --strict
+          mkdir -p build/radv-release
+          unzip -q "$RUNNER_TEMP/$RADV_ASSET" -d build/radv-release
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          meta = json.loads(Path('build/radv-release/meta.json').read_text())
+          assert meta['minApi'] == 34, meta
+          assert meta['libraryName'] == 'vulkan.radeon.so', meta
+          assert Path('build/radv-release/vulkan.radeon.so').is_file()
+          assert Path('build/radv-release/NOTICE.txt').is_file()
+          print('verified RADV Android metadata:', meta)
+          PY
+      - name: Build pinned libadrenotools hooks and probe
+        run: |
+          scripts/gpu-sources.sh libadrenotools
+          scripts/build-gpu.sh shim
+          scripts/build-radv-probe.sh
+          mkdir -p build/radv-artifact
+          cp build/gpu/radv-probe/radv-probe build/radv-artifact/
+          cp "$RUNNER_TEMP/$RADV_ASSET" build/radv-artifact/
+          cp build/radv-release/meta.json build/radv-artifact/
+          cp build/radv-release/NOTICE.txt build/radv-artifact/
+          printf '%s  %s\n' "$RADV_SHA256" "$RADV_ASSET" > build/radv-artifact/SHA256SUMS
+          cp build/gpu/driver/libmain_hook.so build/gpu/driver/libhook_impl.so \
+            build/gpu/driver/libfile_redirect_hook.so build/gpu/driver/libgsl_alloc_hook.so \
+            build/radv-artifact/
+          cp build/radv-release/vulkan.radeon.so build/radv-artifact/
+          "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            -h build/radv-artifact/radv-probe | grep -q 'AArch64'
+          "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            -h build/radv-artifact/vulkan.radeon.so | grep -q 'AArch64'
+          (cd build/radv-artifact && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: radv-xclipse-probe-and-driver
+          path: build/radv-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+  experimental-apk:
+    needs: [ios-parts, radv-probe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: radv-ios-parts
+          path: build/ios
+      - uses: actions/download-artifact@v8
+        with:
+          name: radv-xclipse-probe-and-driver
+          path: build/radv-artifact
+      - name: Android toolchains and build dependencies
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" "ndk;$NDK_VERSION" "platforms;android-37" "build-tools;37.0.0" "cmake;3.31.6" >/dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          sudo apt-get update -q
+          sudo apt-get install -y -q bison flex glslang-tools pkg-config patch spirv-tools \
+            clang-20 llvm-20-dev libclang-20-dev libclc-20-dev libllvmspirvlib-20-dev ninja-build
+          LLVM_CONFIG="$(command -v llvm-config-20 || echo /usr/lib/llvm-20/bin/llvm-config)"
+          test -x "$LLVM_CONFIG"
+          sudo ln -sf "$LLVM_CONFIG" /usr/local/bin/llvm-config
+          python3 -m pip install --user --break-system-packages meson mako packaging pyyaml
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+      - name: Guest bundle and kernel
+        run: |
+          tar -xf build/ios/ios.tar -C build
+          scripts/build.sh
+      - name: iDroid GPU sources and native libraries
+        run: |
+          scripts/gpu-sources.sh reims-vgpu metal2vulkan libadrenotools mesa panvk
+          cd work/src/reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          cd "$GITHUB_WORKSPACE"
+          scripts/build-gpu.sh lib
+          scripts/build-gpu.sh host
+          scripts/build-gpu.sh driver
+      - name: Stage RADV and its notices
+        run: |
+          cp build/radv-artifact/vulkan.radeon.so build/gpu/driver/libvulkan.radeon.so
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          meta = json.loads(Path('build/radv-artifact/meta.json').read_text())
+          meta['libraryName'] = 'libvulkan.radeon.so'
+          Path('build/gpu/driver/RADV-meta.json').write_text(json.dumps(meta, indent=2) + '\n')
+          PY
+          cat build/radv-artifact/NOTICE.txt >> build/gpu/driver/LICENSES.txt
+          mkdir -p build/gpu/radv-probe
+          cp build/radv-artifact/radv-probe build/gpu/radv-probe/radv-probe
+          keytool -genkeypair -keystore build/radv-debug.keystore -storepass android \
+            -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname 'CN=iDroid RADV experimental' >/dev/null 2>&1
+      - name: Build and verify iDroid RADV APK
+        env:
+          APP_ID: dev.idroid.panel.radv
+          APP_LABEL: iDroid RADV
+          ANDROID_KEYSTORE_PATH: build/radv-debug.keystore
+        run: |
+          scripts/build-apk.sh | tee build/radv-apk.log
+          APK=build/apk/idroid.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$APK" > build/radv-badging.txt
+          grep -q "package: name='dev.idroid.panel.radv'" build/radv-badging.txt
+          grep -q "application-label:'iDroid RADV'" build/radv-badging.txt
+          unzip -l "$APK" > build/radv-apk-contents.txt
+          for lib in libgpuhost.so libidroid_vulkan.so libvulkan.radeon.so libradvprobe.so; do
+            grep -q "lib/arm64-v8a/$lib\$" build/radv-apk-contents.txt || {
+              echo "APK missing lib/arm64-v8a/$lib" >&2; exit 1;
+            }
+          done
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml \
+            > build/radv-manifest.txt
+          for authority in dev.idroid.panel.radv.logs dev.idroid.panel.radv.privilege \
+              dev.idroid.panel.radv.shizuku dev.idroid.panel.radv.files; do
+            grep -q "$authority" build/radv-manifest.txt || {
+              echo "APK manifest missing isolated authority $authority" >&2; exit 1;
+            }
+          done
+          grep -q 'assets/gpu/radv-xclipse/meta.json' build/radv-apk-contents.txt
+          grep -q "native-code: 'arm64-v8a'" build/radv-badging.txt
+          mkdir -p build/gpu-tests
+          javac --release 8 -Xlint:-options \
+            -cp "build/apk/classes:$ANDROID_HOME/platforms/android-37/android.jar" \
+            -d build/gpu-tests tests/android/GpuDriverTest.java
+          java -cp "build/gpu-tests:build/apk/classes:$ANDROID_HOME/platforms/android-37/android.jar" \
+            dev.idroid.panel.GpuDriverTest
+          mkdir -p out
+          cp "$APK" out/iDroid-RADV.apk
+          sha256sum out/iDroid-RADV.apk > out/iDroid-RADV.apk.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-RADV-experimental
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
