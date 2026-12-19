@@ -2,13 +2,12 @@
 
 ## What is recoverable
 
-The successful earlier Actions artifact `iDroid-RADV-experimental` (run
-`50513888539`, artifact `17320998116`) contains only `iDroid-RADV.apk` and its
-`.sha256` file. It has no JKS/keystore. The corresponding workflow created a fresh
-key on the runner; its temporary filesystem was discarded. The current workspace
-contains no keystore either. A public certificate or APK can identify the old signer,
-but cannot reconstruct its private key. Thus that APK cannot be updated in place by a
-new signer.
+The earlier experimental workflow generated a fresh signing key on its runner and
+did not retain that key in the artifact. Its runner filesystem was discarded. A public
+certificate or APK can identify the old signer, but cannot reconstruct its private
+key. That original APK cannot be updated in place by a new signer. The current
+experimental builds use a separate persistent signing key stored in GitHub Actions
+secrets; never commit or publish that key or its passwords.
 
 Diagnostics are integrated into the existing experimental app's Settings screen and
 Performance overlay. The experimental workflow produces one installable app APK;
@@ -57,8 +56,13 @@ adb -s "YOUR_DEVICE_SERIAL" install -r .\iDroid-RADV.apk
 ```
 
 Do not use this command if the signer fingerprints differ. Android will reject the
-APK (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). The previous random key is not available,
-so this is the expected outcome for a build signed with the new persistent key.
+APK (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). The original temporary key is not
+available, so the first APK signed with the persistent key cannot update an app
+installed from the old experimental APK. The current release signer fingerprint is
+`36938a6ac5f402f31fd03c6f1e8e4c15d7b88594761ebae04c7cad86fff31565`; compare it with
+the installed app before considering any update. Builds signed with the same
+persistent key can use ordinary in-place updates, provided the package ID remains
+unchanged.
 
 ## Phase C: one-time root-assisted migration if signers differ
 
@@ -112,18 +116,21 @@ uninstall, package install, restore, or other phone command was run in this work
 
 ## Permanent signing and workflow
 
-The updated `.github/workflows/radv-xclipse.yml` uses a fixed keystore supplied by
-these repository Actions secrets: `ANDROID_RADV_KEYSTORE` (base64 JKS),
-`ANDROID_RADV_KEYSTORE_PASSWORD`, `ANDROID_RADV_KEY_ALIAS`, and
-`ANDROID_RADV_KEY_PASSWORD`. The workflow fails before the APK build if any are
-missing. It reports package ID, version code, and certificate fingerprint and
-uploads one `iDroid-RADV.apk` artifact. It is manual-only and does not publish a
-release. Since GitHub secrets are write-only, retain a secure, offline backup of the
-JKS and passwords; losing them makes future update-compatible builds impossible.
+The manual-only `.github/workflows/radv-xclipse.yml` uses the repository's persistent
+Actions signing secrets and checks the APK certificate against the configured
+keystore. Successful
+[workflow run #5](https://github.com/gemsmp8/iDroid/actions/runs/50532385206) built
+package `dev.idroid.panel.radv`, version code `1296`, and uploaded the
+`iDroid-RADV-experimental` artifact. When published, the tagged prerelease will appear
+on the [repository Releases page](https://github.com/gemsmp8/iDroid/releases). The
+APK contains the integrated Settings diagnostic; the workflow neither installs iOS
+nor downloads guest firmware on a phone.
 
-The authenticated GitHub Actions settings page is currently signed out in the
-available cloud browser. Secret setup and dispatch cannot be completed until the
-repository owner signs in there; credentials must not be sent in chat. After signing
-in, add the four secrets above, then manually run **Experimental RADV Xclipse** on
-`feature/radv-xclipse-exynos2200`. The workflow's APK job builds the main app package
-with the Settings diagnostics already included; it does not install or download iOS.
+GitHub Actions secret values are write-only. Keep an authorized offline backup of the
+persistent keystore and its passwords; losing them prevents future signer-compatible
+updates. Never put signing credentials in the repository or release assets.
+
+The root-assisted restore procedure above is a prepared recovery plan only. It has not
+been exercised on an SM-S901B, and must not be treated as guaranteed safe. Preserve
+the old app and its private guest data unless a backup has been independently
+verified and you accept the migration risk.

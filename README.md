@@ -1,257 +1,241 @@
 <p align="center">
-  <img src="assets/idroid-logo.svg" alt="iDroid" width="96" height="96">
+  <img src="assets/idroid-logo.svg" alt="iDroid logo" width="88" height="88">
 </p>
 
-<h1 align="center">iDroid</h1>
+<h1 align="center">iDroid · RADV Xclipse experiment</h1>
 
 <p align="center">
-  Run unmodified iOS natively on Android, inside an ordinary app.<br>
-  No flashing. No root. No CPU emulation.
-</p>
-
-<p align="center">
-  <a href="https://idroid.run/">Website</a> ·
-  <a href="https://github.com/tiann/iDroid/releases/latest">Download APK</a> ·
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Demo Video</a> ·
-  <a href="KNOWN-ISSUES.md">Known Issues</a> ·
-  <a href="https://github.com/tiann/iDroid/discussions">Discussions</a>
-</p>
-
----
-
-iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively
-on your phone's arm64 CPU, inside an ordinary app, without root or flashing. There is no CPU
-emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's XNU kernel.
-
-> **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
-> software: the app downloads the firmware directly from Apple's servers onto your device.
-
-## Demo
-
-<p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">
-    <img src="https://img.youtube.com/vi/Af5EwiU-crM/maxresdefault.jpg" alt="iOS 27.2 running on Android in an ordinary app" width="600">
-  </a>
+  An experimental fork of <a href="https://github.com/tiann/iDroid">tiann/iDroid</a>
+  exploring app-private Vulkan driver support for Samsung Exynos devices.
 </p>
 
 <p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Watch on YouTube Shorts: iOS 27.2 running on Android in an ordinary app</a>
-  · Interactive preview at <a href="https://idroid.run/">idroid.run</a>
+  <a href="https://github.com/gemsmp8/iDroid/actions/workflows/radv-xclipse.yml?query=branch%3Afeature%2Fradv-xclipse-exynos2200"><img alt="Experimental RADV workflow" src="https://github.com/gemsmp8/iDroid/actions/workflows/radv-xclipse.yml/badge.svg?branch=feature%2Fradv-xclipse-exynos2200"></a>
+  <a href="https://github.com/gemsmp8/iDroid/blob/feature/radv-xclipse-exynos2200/LICENSE"><img alt="GPL-3.0-or-later" src="https://img.shields.io/github/license/gemsmp8/iDroid"></a>
+  <a href="https://github.com/gemsmp8/iDroid/releases"><img alt="Experimental releases" src="https://img.shields.io/badge/status-experimental-orange"></a>
 </p>
 
-## What it can do
+<p align="center">
+  <a href="https://github.com/gemsmp8/iDroid/releases">Experimental releases</a> ·
+  <a href="https://github.com/gemsmp8/iDroid/actions/workflows/radv-xclipse.yml">RADV build workflow</a> ·
+  <a href="https://github.com/tiann/iDroid">Original project</a> ·
+  <a href="docs/gpu/radv-xclipse.md">RADV technical notes</a>
+</p>
 
-- **Ordinary app, no flashing or root.** Your Android system and data stay untouched.
-  Switching away keeps iOS running in the background; force-stopping or uninstalling the app
-  shuts it down cleanly.
-- **Native speed.** iOS code runs directly on your phone's CPU with no instruction
-  translation. After initial setup, iOS boots to the Home Screen in under a minute.
-- **Hardware-accelerated graphics (up to 120 FPS).** Metal runs on your phone's GPU via
-  Vulkan at up to your screen's refresh rate. Devices without a supported GPU are not
-  supported; CPU rendering can be chosen there, and is slow.
-- **Full-screen touch, gestures, keys, and sound.** Displays edge-to-edge around camera
-  cutouts, supports iOS edge swipes (Home, Control Center) and Android volume keys, and
-  plays iOS audio through your speaker.
-- **Internet access.** iOS apps share your Android device's outbound network connection,
-  while internal listening services stay confined to loopback.
-- **Install `.ipa` apps.** Share an `.ipa` file to iDroid or open it with *"Install in
-  iOS"* to install unencrypted builds onto the Home Screen. (App Store downloads are
-  encrypted and will not run.) The same installer accepts IPA-format `.tipa` files.
-  For downloads inside iOS, install **iDroid Assistant** in Android settings
-  within iDroid, then share a file from Files to iDroid and confirm in iOS.
-  This does not provide TrollStore privileges.
-- **Browse an Android folder in Files (experimental).** Choose *Shared Android folder*
-  in iDroid settings and grant read access to one folder. In the iOS assistant, tap
-  *Connect or refresh Android folder*, then enable *iDroid* in *Files → Browse → … → Edit*.
-  Update the assistant in iDroid settings after upgrading the bundled provider.
-  Refresh from the assistant after changes. Stopping sharing blocks new reads but
-  does not erase copies already downloaded to iOS.
+> **Unofficial experimental fork.** This repository is not maintained by or affiliated
+> with the upstream iDroid project. RADV Xclipse is experimental and has been validated
+> on one device only. See the device report, limitations, and migration warning below
+> before installing a build.
 
-## How it works
+## About iDroid
 
-Android phones and iPhones share the arm64 architecture, so iDroid replaces only the kernel:
+iDroid runs an iOS guest on Android. On compatible arm64 devices, iOS user processes run
+as Linux processes and iDroid's `ikernel` implements the kernel interface used by the
+guest. This is not a CPU emulator or a virtual machine. The Android app supplies the
+display, input, audio, networking, and other device services needed by the guest. The app
+downloads Apple firmware from Apple's servers during setup; this repository does not
+include Apple firmware or Apple binaries.
 
-- **`ikernel` plays XNU.** Every system call iOS makes is intercepted via `seccomp` and
-  answered by `ikernel` (BSD calls, Mach IPC, IOKit, and more).
-- **Real processes.** Each iOS process runs as a Linux process inside the app's sandbox,
-  sharing kernel state through shared memory.
-- **Metal on your GPU.** On supported GPUs, Metal is translated to Vulkan through
-  [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and `metal2vulkan`, with CPU
-  rendering as fallback.
-- **Hardware described, not emulated.** The display, touch, volume keys, speaker, and motion
-  sensors (accelerometer, gyroscope, magnetometer, with device motion and which way up the
-  phone is held, so the screen turns with it), and the ambient light sensor (for True Tone)
-  are exposed directly to iOS as its own devices.
+This fork preserves the upstream project and investigates an optional Android Vulkan
+HAL for the AMD Xclipse 920 GPU. The experimental app uses a separate package ID,
+`dev.idroid.panel.radv`, so it can be installed alongside the upstream app. It does not
+replace Android's system Vulkan driver or modify system partitions.
 
-For technical details, see [docs/architecture.md](docs/architecture.md) and
-[gpu/README.md](gpu/README.md).
+## Project status
 
-## Requirements
-
-The in-app setup guide checks your device automatically. See
-[KNOWN-ISSUES.md](KNOWN-ISSUES.md) for current device and GPU compatibility.
-
-| Requirement | Details |
+| Area | Status |
 | --- | --- |
-| **Processor** | arm64 with LSE atomics |
-| **Kernel** | Linux 4.19+ without pointer authentication. With it, Linux 5.13+ or a kernel with PAC key control backported (e.g. Android 5.10 GKI). |
-| **Memory** | 6 GB RAM for iOS, 8 GB recommended. Support for 4 GB is experimental. Enable memory expansion if available. |
-| **Free storage** | 50 GB free (less when using a local IPSW file) |
-| **GPU** | Android 11 or later and a supported GPU ([KNOWN-ISSUES.md](KNOWN-ISSUES.md#gpu)). Other devices are not supported: iOS starts there only once you choose CPU rendering, which is slow. |
-| **Firmware** | iOS 27.2.1 for iPhone 14, downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
+| iDroid guest on the test phone | Confirmed booting and displaying graphics |
+| RADV Xclipse Vulkan initialization | Confirmed by the integrated diagnostic on the test phone |
+| Rendering with RADV selected | Confirmed for iOS guest display on the test phone; extended stability is not established |
+| RADV performance | Preliminary observation: slower than Samsung's system driver on this device |
+| Other Xclipse devices and Android builds | Not validated |
+| Production readiness | Experimental; not a stable or optimized release |
 
-## Getting started
+Current work focuses on reliable GPU diagnostics, Vulkan compatibility, frame pacing,
+stability, and understanding why the initial RADV result is slower than the Samsung
+system driver. The experimental workflow builds and signs an APK; it does not publish
+a release automatically. Releases are explicitly marked prerelease.
 
-1. Download the latest `iDroid-*.apk` from
-   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
-   Untested builds of the latest code, made at every change, are the
-   [beta](https://github.com/tiann/iDroid/releases/tag/beta) pre-release; turn on
-   **Settings → About and updates → Beta builds** to be offered them in the app.
-2. Follow the first-run setup guide:
-   - **Check device:** checks processor, kernel, memory, storage, and GPU.
-   - **Allow processes:** lifts Android's child-process ("phantom process") limit
-     (Developer options on Android 13+, ADB on Android 12) and allows background running.
-   - **Get firmware:** downloads the required firmware (~11 GB, resumable) from Apple's
-     servers, or lets you pick a local IPSW file already on your phone.
-   - **Prepare:** unpacks and prepares the firmware on the phone (about two minutes).
-3. **Boot iOS.** The first boot takes a few minutes at the Apple logo, like setting up a
-   newly restored iPhone. Later boots take under a minute and go straight to the Home Screen
-   (there is no lock screen, and the side button does not lock).
+## Tested device and RADV report
 
-### External keyboards
+The RADV results below are from the developer's reported on-device testing. CI verifies
+the APK build and signing, but CI is not a Galaxy S22 hardware test.
 
-Connect a physical keyboard to Android before boot or while iOS is running. The phone
-accepts up to eight keyboards independently, including standalone keypads that
-Android identifies by their ten numeric keypad keys. To select a layout in iOS, open
-**Settings → General → Keyboard → Hardware Keyboard**. Android forwards key presses.
-iOS handles input methods and key repeat. Leaving the panel releases held keys.
-Unplugging the last keyboard removes it from iOS and restores software input.
-Android can reserve system shortcuts and some keyboards handle Fn internally. Lock lights
-can follow iOS only when Android exposes them as individually controllable lights.
+| Device | Software | Graphics |
+| --- | --- | --- |
+| Samsung Galaxy S22 SM-S901B | Android 16, One UI 8; KernelSU is installed on the test setup | Exynos 2200, AMD Xclipse 920 |
 
-### External mice
+With **RADV Xclipse** selected in iDroid Settings, the integrated diagnostic reports
+`VK_DRIVER_ID_MESA_RADV`, GPU name `AMD Radeon Graphics (RADV VANGOGHLITE)`, and Vulkan
+API `1.4.368`. The Performance overlay reports RADV as the active driver, and the iOS
+guest boots and displays graphics while RADV is active. These checks happen inside the
+existing iDroid app; no separate diagnostic app is needed.
 
-Connect a mouse to Android before or while iOS is running. iOS receives up to eight
-independent mice with relative movement, horizontal and vertical scrolling and up to
-eight buttons when Android delivers the extra buttons as distinct keys. Apps can
-use `GCMouse` directly. iDroid does not draw a cursor or turn clicks into touches.
-If a typing keyboard also advertises a mouse, its pointer appears only after actual
-movement, a mouse button press or scrolling. Typing alone does not capture the pointer.
+Preliminary user-observed frame rates on this phone:
 
-For the iPhone system pointer, enable **Settings → Accessibility → Touch → AssistiveTouch**
-in iOS. **Pointer Style** controls automatic hiding. **Always Show Menu** controls the
-floating menu button.
+| Selected driver | Observed FPS |
+| --- | ---: |
+| Samsung system Vulkan driver | Up to approximately 80 FPS |
+| RADV Xclipse | Approximately 30–40 FPS |
 
-### Game controllers
+These are informal observations, not controlled or repeatable benchmarks. RADV currently
+appears slower than Samsung's system driver here. No claim is made that RADV improves
+performance, reaches 120 FPS, or is fully optimized.
 
-Connect up to four controllers to Android before boot or while iOS is running.
-Each has its own sticks, triggers, buttons, player indicator and vibration output.
-Disconnecting one releases its controls without resetting the others. Games use the
-system Game Controller framework. Controller-specific features depend on what Android
-exposes. Player lights and independent motors require support from the controller and
-Android. Nintendo player assignment stays in iOS because Android's Switch LED driver can
-block input across the entire phone. iDroid never opens a light session on these
-controllers or drives raw brightness LEDs as player indicators. Rumble needs Android
-to expose a controller vibrator. For instance, a Switch-compatible controller can
-provide motion but not vibration on a kernel built without Nintendo force feedback.
+## Graphics architecture
 
-A left and right Joy-Con automatically share one slot. Existing pairs stay together.
-Disconnect either half to use the other separately. With several unmatched
-halves, Android device order decides the pairs.
+The GPU host is a separate process. iDroid's Metal-to-Vulkan path uses
+[reims-vgpu](https://github.com/steelbrain/reims-vgpu) and `metal2vulkan`; its Vulkan
+shim uses Android's platform Vulkan loader and the existing libadrenotools custom-driver
+mechanism. The optional driver choices preserve the Android system driver, Mesa Turnip,
+and PanVK behavior. RADV is an explicit experimental choice; Auto remains system-first.
 
-On Android 12 or later, controllers can supply their own accelerometer and gyroscope
-and receive RGB light commands. DualShock 4 and DualSense touchpads need absolute
-Android touchpad events. Elite paddles and M1–M4 need distinct key codes. Buttons
-that firmware maps to the same codes as face buttons remain indistinguishable.
-An unambiguously matched USB controller headset can play the guest's audio. Other
-audio routes stay with Android. There is no controller microphone input, programmable
-DualSense trigger resistance, HD audio haptics or vendor configuration editor.
+For RADV, the custom Android HAL module is loaded from the app's private native-library
+area. iDroid checks the enumerated physical device's driver ID before reporting RADV as
+active. A system-driver fallback is reported as fallback, not RADV success. No
+system-wide Vulkan configuration is changed. See
+[`docs/gpu/radv-xclipse.md`](docs/gpu/radv-xclipse.md) and
+[`gpu/README.md`](gpu/README.md) for loader, packaging, diagnostics, and implementation
+details.
 
-For local builds, run `scripts/build-gamepad.sh` before `scripts/build-apk.sh` to include
-the feedback plug-in. No USB takeover or root is needed.
+## Capabilities
 
-### Running in Docker
+The upstream iDroid features remain the basis of this fork. Availability depends on the
+Android device, firmware, and the Vulkan driver's supported features.
 
-You can also run iDroid on an `arm64` Linux host (Linux 5.13+) or an Apple Silicon Mac
-(via OrbStack, Docker Desktop, or Colima) with at least 8 GB of RAM available to Docker
-(on macOS, allocate at least 8 GB to the Docker VM) and ~40 GB free disk:
+- Run the iOS guest from an Android app without flashing a replacement system image.
+- Use native arm64 guest code with iDroid's `ikernel` compatibility layer.
+- Render through Metal translated to Vulkan on supported drivers; GPU selection and
+  runtime diagnostics are available in the experimental app's Settings and Performance
+  overlay.
+- Route touch, volume keys, audio, network access, sensors, keyboards, mice, and game
+  controllers through Android services where supported.
+- Install supported unencrypted `.ipa` and IPA-format `.tipa` packages. App Store
+  downloads are encrypted and are not supported by this installer.
+- Optionally share a selected Android folder with the guest Files app through the
+  included experimental provider.
+- Run a Linux/arm64 or Apple Silicon Docker build with a browser-based viewer; this is a
+  separate host mode, not the Android GPU experiment.
 
-```sh
-docker run --rm -it \
-  --platform linux/arm64 \
-  --security-opt seccomp=unconfined \
-  -p 127.0.0.1:8080:8080 \
-  -v idroid-data:/data \
-  ghcr.io/tiann/idroid:latest
+For device requirements and upstream GPU compatibility notes, see
+[`KNOWN-ISSUES.md`](KNOWN-ISSUES.md). The upstream device matrix is not a RADV
+compatibility guarantee for this fork.
+
+## Installation and updates
+
+### Fresh install
+
+Download `iDroid-RADV.apk` from the
+[experimental prerelease](https://github.com/gemsmp8/iDroid/releases), then verify the
+published checksum in PowerShell:
+
+```powershell
+Get-FileHash .\iDroid-RADV.apk -Algorithm SHA256
 ```
 
-The image contains no Apple firmware: on first start, it downloads the required iOS
-firmware (~11 GB) from Apple's servers into the `idroid-data` volume and prepares the
-rootfs; subsequent runs reuse that volume. Once booted, open http://127.0.0.1:8080 for the
-interactive web viewer. See [Dockerfile](Dockerfile) and
-[docker-compose.yml](docker-compose.yml) to build locally or mount optional guest
-components.
+Compare the result with `iDroid-RADV.apk.sha256` from the same release. If the
+experimental package is not already installed, install it with:
 
-### Troubleshooting & bug reports
+```powershell
+adb install .\iDroid-RADV.apk
+```
 
-Read [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before opening an issue. Right after the problem,
-before reopening the app (each boot overwrites the log), long-press iDroid's icon →
-**Settings** → **Feedback and diagnostics** → **Share logs**. Attach the ZIP to a
-[bug report](https://github.com/tiann/iDroid/issues/new/choose).
+The package name is `dev.idroid.panel.radv`. This is a separate app from official
+iDroid. The RADV library is app-private; installing this APK does not replace
+Samsung's system driver or alter Android system partitions. The test device has
+KernelSU, but the app-private Vulkan loading path does not require replacing the system
+driver.
 
-## Documentation
+### Updating an installed experimental app
 
-Want to build iDroid from source, inspect how it works, or contribute?
+Ordinary in-place APK updates require both the same package name and the same signing
+certificate. Future builds signed with this fork's persistent signing key are intended
+to update the same permanently signed installation with `adb install -r`.
 
-| Document | Contents |
+**Do not install this release over the earlier experimental APK using `adb install -r`.**
+That older APK was signed with a temporary key that is no longer available, so Android
+will reject the signature mismatch. Uninstalling or clearing that old app can delete its
+private iOS guest, downloaded firmware, settings, and user data. The root-assisted
+backup/migration procedure in
+[`docs/gpu/radv-xclipse-migration.md`](docs/gpu/radv-xclipse-migration.md) is not
+validated on the S22 and is not guaranteed safe. Keep the existing installation and its
+data intact unless you have a separately verified backup and have assessed that
+migration procedure.
+
+## Known limitations
+
+- RADV's observed performance is lower than the Samsung system Vulkan driver on the
+  current S22 test setup; the cause has not been determined.
+- Frame pacing, synchronization, thermals, and sustained stability have not been
+  comprehensively profiled.
+- Successful Vulkan initialization and a RADV driver ID do not prove compatibility
+  with every Vulkan extension, feature, or iOS workload.
+- Only the Galaxy S22 SM-S901B / Exynos 2200 / Xclipse 920 setup above has been
+  validated for this RADV integration. Other models, regional variants, Android builds,
+  and GPUs remain untested.
+- The original temporary signing key cannot be recovered. The documented root-assisted
+  data migration is untested and must not be treated as a guaranteed recovery path.
+- Apple firmware is downloaded separately during setup and is subject to Apple's
+  terms. Do not redistribute firmware or extracted Apple files.
+
+## Screenshots
+
+No device screenshots are currently committed in this fork. This section will only be
+updated with genuine screenshots captured from iDroid on a real device; no mockups or
+fabricated benchmark images are used.
+
+## Development and builds
+
+Start with the existing project guides:
+
+| Guide | Covers |
 | --- | --- |
-| [docs/building.md](docs/building.md) | Building from source, deploying from a computer, and host-side firmware setup |
-| [docs/development.md](docs/development.md) | Running tests, `ikernel` options, remote panel/audio tools, and debugging |
-| [docs/architecture.md](docs/architecture.md) | System internals, Android app details, host links, and repository layout |
-| [gpu/README.md](gpu/README.md) | Hardware rendering, GPU build, tests, and frame-rate benchmarks |
-| [docs/gpu/README.md](docs/gpu/README.md) | GPU engineering notes and driver workarounds |
-| [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | Known issues, device requirements, and GPU support status |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Licensing rules, DCO sign-off, and clean-room policy |
+| [`docs/architecture.md`](docs/architecture.md) | iDroid components, Android app, guest and host processes |
+| [`docs/building.md`](docs/building.md) | SDK/NDK requirements and local build commands |
+| [`docs/development.md`](docs/development.md) | Tests, debugging, and developer tools |
+| [`gpu/README.md`](gpu/README.md) | GPU build system, drivers, architecture, and tests |
+| [`docs/gpu/radv-xclipse.md`](docs/gpu/radv-xclipse.md) | RADV HAL, app-private loading, runtime results, and CI |
+| [`docs/gpu/radv-xclipse-migration.md`](docs/gpu/radv-xclipse-migration.md) | Signing mismatch and unvalidated backup/migration notes |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contribution policy, licensing, and sign-off requirements |
 
-## Legal
+To build the experimental APK in GitHub Actions, open the
+[Experimental RADV Xclipse workflow](https://github.com/gemsmp8/iDroid/actions/workflows/radv-xclipse.yml),
+choose **Run workflow**, and select `feature/radv-xclipse-exynos2200`. The workflow uses
+Android SDK/NDK and Xcode-hosted runners, verifies the pinned RADV Android archive,
+builds arm64-v8a outputs, requires the repository's persistent signing secrets, and
+uploads an artifact. It is manual-only and does not create GitHub releases. A separate
+[Publish RADV Xclipse prerelease workflow](https://github.com/gemsmp8/iDroid/actions/workflows/publish-radv.yml)
+can publish a validated successful build as a prerelease; it is also manual-only. For
+local build prerequisites and commands, use [`docs/building.md`](docs/building.md) and
+[`gpu/README.md`](gpu/README.md).
 
-iDroid is an independent project, not affiliated with or endorsed by Apple or Google.
-iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of Google LLC.
+### Roadmap
 
-This repository contains no firmware and no code of Apple's. `kernel/gen/` holds names of
-system calls and MIG routines taken from the tables in Apple's open-source XNU;
-`gpu/bundle/compat/` declares a few calls and records as those sources give them, and names
-one class of the firmware's IOGPU framework, for the link.
+- Profile RADV frame pacing, synchronization, power, and sustained rendering on the
+  SM-S901B.
+- Investigate the performance gap against Samsung's system Vulkan driver without
+  weakening stability or driver identity checks.
+- Expand Vulkan feature and extension validation for iDroid's actual rendering workload.
+- Exercise app updates and the data migration process using copied test data before
+  recommending migration for an existing installation.
+- Validate additional devices only when device-level evidence is available.
 
-The Android robot in the app's icon and boot picture is reproduced or modified from work
-created and shared by Google and used according to terms described in the
-[Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
-The apple is the project's own drawing.
+## Upstream, credits, and licensing
 
-## License
+This is a fork of [tiann/iDroid](https://github.com/tiann/iDroid), an independent
+open-source project. The upstream repository, releases, issue tracker, and discussions
+remain the authoritative destinations for the original project. Changes here are
+experimental and are not upstream releases.
 
-Copyright (C) 2026 the iDroid authors (each commit's author, in the git history).
+The RADV Android driver is from [JimVulkan/radv-xclipse](https://github.com/JimVulkan/radv-xclipse);
+Turnip is Mesa's driver, and PanVK is based on the
+[JimVulkan/mali-panvk](https://github.com/JimVulkan/mali-panvk) project. Vulkan support
+also uses [libadrenotools](https://github.com/bylaws/libadrenotools). Their licenses and
+notices are retained in the app's bundled notices. iDroid itself is licensed under
+[GNU GPL v3 or later](LICENSE); other bundled components retain their respective
+licenses. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
+[`TRADEMARKS.md`](TRADEMARKS.md) before contributing or redistributing builds.
 
-iDroid is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version ([LICENSE](LICENSE)). It is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
-implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. Each source file
-names its license on its first line (`SPDX-License-Identifier`).
-
-As section 7(e) of the GPL allows, the license grants no rights under trademark law to the
-name "iDroid" or to the project's picture: a changed version takes a name and an icon of its
-own ([TRADEMARKS.md](TRADEMARKS.md)).
-
-Other people's work in the repository and in the app stays under its own license:
-
-- `gpu/patches/` holds changes to `reims-vgpu` and `metal2vulkan`, which are their authors'
-  under the GNU GPL (version 2 or later) or LGPL (version 3 or later); the patches, and
-  `gpu/bundle/compat/` that the bundle's build uses, carry those licenses
-  (`GPL-2.0-or-later OR LGPL-3.0-or-later`). The app carries the two built from their
-  sources at the commits `gpu/sources.lock` pins, with these patches.
-- `tools/fwprep/aea/` is blacktop's, under the MIT license
-  ([its LICENSE](tools/fwprep/aea/LICENSE)).
-
-Contributions are under the license of the files they change, signed off under the
-Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).
+This project is independent and is not affiliated with Apple, Google, or Samsung.
+iOS, iPhone, Android, Galaxy, and Samsung are trademarks of their respective owners.

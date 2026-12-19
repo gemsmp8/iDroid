@@ -194,22 +194,36 @@ The release archive itself is not a directly runnable executable and cannot esta
 device access or rendering compatibility. This project does not redistribute the
 RADV archive.
 
-## Validation status and remaining blockers
+## Device report and validation status
 
-The probe passed a host C++20 syntax check against the RADV and libadrenotools headers,
-and the build script passed `bash -n`. The shim's RADV identity comparison is corrected
-to compare against the requested driver ID (the prior code compared every custom
-driver against PanVK). The pinned shim build was attempted but stopped because CMake
-is unavailable. The workspace also has no Android NDK/SDK or connected device
-(`adb` is unavailable), so the Android executable and APK could not be built or run
-here. The prior successful GitHub Actions run predates these fixes; they still require
-a new workflow run. The updated APK job intentionally stops until persistent signing
-secrets are configured. Therefore the changes and RADV initialization remain
-**unverified on device**. The first required
-runtime check is the probe on Android 16 under a normal app UID. If it passes, next
-verify iDroid's AHardwareBuffer swapchain/gralloc modifiers, sync fences, required
-Vulkan feature floor, and stable sustained rendering before exposing a user-facing
-RADV option.
+The developer reports successful on-device testing on a Samsung Galaxy S22
+SM-S901B (Exynos 2200 / AMD Xclipse 920) running Android 16 and One UI 8. KernelSU
+is installed on that test setup. With RADV Xclipse selected:
+
+- The integrated Settings diagnostic reports `VK_DRIVER_ID_MESA_RADV`.
+- The enumerated GPU is `AMD Radeon Graphics (RADV VANGOGHLITE)`.
+- The reported Vulkan API version is `1.4.368`.
+- The Performance overlay identifies RADV as the active driver.
+- The iOS guest boots and displays graphics while RADV is active.
+- The diagnostic runs inside iDroid; no separate diagnostic APK is required.
+
+These are device observations reported by the developer, not results from the GitHub
+runner. The successful [GitHub Actions run #5](https://github.com/gemsmp8/iDroid/actions/runs/50532385206)
+builds the arm64-v8a experimental APK, runs the Android GPU driver policy test, checks
+package identity and signing certificate, and uploads an artifact. CI does not test
+Xclipse hardware.
+
+The same device has shown up to approximately 80 FPS with Samsung's system Vulkan
+driver and approximately 30–40 FPS with RADV Xclipse. These are preliminary user
+observations, not controlled benchmarks; RADV currently appears slower. Frame pacing,
+synchronization, thermals, and extended stability have not been comprehensively
+profiled. Successful Vulkan initialization does not establish support for every
+extension, feature, or iOS workload. No other device has been validated for this RADV
+integration.
+
+Next validation work is to profile real rendering and frame pacing, assess longer
+sessions, exercise the driver's required extensions and features against actual iOS
+workloads, and test additional hardware before making broader compatibility claims.
 
 Sources inspected:
 
@@ -219,5 +233,5 @@ Sources inspected:
 - libadrenotools pinned commit `8fae8ce254dfc1344527e05301e43f37dea2df80`,
   `src/driver.cpp`, `src/hook/hook_impl.cpp`, and `include/adrenotools/driver.h`.
 - Android `frameworks/native/vulkan/libvulkan/driver.cpp` HAL loading implementation.
-- iDroid `gpu/host/vulkan_shim.c`, `scripts/build-gpu.sh`, and
-  `app/src/dev/idroid/panel/Gpu.java`.
+- iDroid `gpu/host/vulkan_shim.c`, `scripts/build-gpu.sh`,
+  `app/src/dev/idroid/panel/Gpu.java`, and `tests/android/GpuDriverTest.java`.
