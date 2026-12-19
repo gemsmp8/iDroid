@@ -121,10 +121,10 @@ Actions signing secrets and checks the APK certificate against the configured
 keystore. Successful
 [workflow run #5](https://github.com/gemsmp8/iDroid/actions/runs/50532385206) built
 package `dev.idroid.panel.radv`, version code `1296`, and uploaded the
-`iDroid-RADV-experimental` artifact. When published, the tagged prerelease will appear
-on the [repository Releases page](https://github.com/gemsmp8/iDroid/releases). The
-APK contains the integrated Settings diagnostic; the workflow neither installs iOS
-nor downloads guest firmware on a phone.
+`iDroid-RADV-experimental` artifact. The
+[RADV Xclipse v0.1.0 prerelease](https://github.com/gemsmp8/iDroid/releases/tag/radv-xclipse-v0.1.0)
+contains this APK. The APK contains the integrated Settings diagnostic; the workflow
+neither installs iOS nor downloads guest firmware on a phone.
 
 GitHub Actions secret values are write-only. Keep an authorized offline backup of the
 persistent keystore and its passwords; losing them prevents future signer-compatible
