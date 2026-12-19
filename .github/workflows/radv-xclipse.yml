@@ -228,10 +228,17 @@ jobs:
           VERSION_CODE=$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" build/radv-badging.txt | head -1)
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" > build/radv-certificate.txt
           CERT_SHA256=$(sed -n 's/.*certificate SHA-256 digest: //p' build/radv-certificate.txt | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          test -n "$VERSION_CODE" && test -n "$CERT_SHA256"
+          KEY_CERT_SHA256=$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test -n "$VERSION_CODE" && test -n "$CERT_SHA256" && test -n "$KEY_CERT_SHA256"
+          if [[ "$CERT_SHA256" != "$KEY_CERT_SHA256" ]]; then
+            echo "::error::APK signer fingerprint does not match the persistent Actions keystore."; exit 1
+          fi
           echo "APK package: dev.idroid.panel.radv"
           echo "APK version code: $VERSION_CODE"
           echo "APK signer SHA-256: $CERT_SHA256"
+          echo "Persistent keystore SHA-256: $KEY_CERT_SHA256"
           echo "Update behavior: adb install -r preserves app data when the installed package name and signer certificate match."
           mkdir -p build/gpu-tests
           javac --release 8 -Xlint:-options \
