@@ -15,6 +15,20 @@ import android.view.SurfaceView;
  * shows the frames the panel link brings.
  */
 final class DisplayLink {
+    static final class FrameTiming {
+        final long intervals;
+        final long meanNanos;
+        final long deviationNanos;
+        final long maxNanos;
+
+        FrameTiming(long[] values) {
+            intervals = values != null && values.length == 4 ? values[0] : 0;
+            meanNanos = values != null && values.length == 4 ? values[1] : 0;
+            deviationNanos = values != null && values.length == 4 ? values[2] : 0;
+            maxNanos = values != null && values.length == 4 ? values[3] : 0;
+        }
+    }
+
     // The native display presents one panel. A previous Activity can destroy its surface
     // after the replacement has attached (for example after installing an update).
     private static volatile PanelView owner;
@@ -86,6 +100,16 @@ final class DisplayLink {
         return LOADED ? frameCount() : 0;
     }
 
+    /** Enable or disable opt-in frame-arrival timing while the Performance overlay is visible. */
+    static void frameTimingEnabled(boolean enabled) {
+        if (LOADED) setFrameTimingEnabled(enabled);
+    }
+
+    /** Intervals at the host-to-app display-link boundary, not GPU execution or physical presents. */
+    static FrameTiming frameTiming() {
+        return new FrameTiming(LOADED ? frameTimingNative() : null);
+    }
+
     /**
      * The size of the picture the host's frames carry, as the last one said it: width in the
      * high half of the long, height in the low, 0 where none has come. Under hardware rendering
@@ -151,6 +175,10 @@ final class DisplayLink {
     private static native void setAlpha(float alpha);
 
     private static native long frameCount();
+
+    private static native void setFrameTimingEnabled(boolean enabled);
+
+    private static native long[] frameTimingNative();
 
     private static native long frameSizeNative();
 

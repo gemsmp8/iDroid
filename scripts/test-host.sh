@@ -78,6 +78,7 @@ HOST_TESTS="
   knownfiletest
   sysctltest
   framehinttest
+  frametimingtest
   gpulocktest
   frametracetest
   framepacetest
@@ -241,6 +242,7 @@ if [ -x "$CXX" ]; then
   link_test knownfiletest tests/host/knownfiletest.cpp
   link_test sysctltest     tests/host/sysctltest.cpp
   link_test framehinttest  tests/host/framehinttest.cpp -ldl
+  link_test frametimingtest tests/host/frametimingtest.cpp
   link_test gpulocktest    tests/host/gpulocktest.cpp kernel/gpu.cpp
   link_test frametracetest tests/host/frametracetest.cpp
   link_test framepacetest  tests/host/framepacetest.cpp
@@ -427,6 +429,10 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/framehinttest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     tests/host/framehinttest.cpp -o build/host/framehinttest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/frametimingtest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/frametimingtest.cpp -o build/host/frametimingtest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/frametracetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \

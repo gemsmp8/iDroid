@@ -141,6 +141,7 @@ final class PerformanceOverlay extends TextView {
         if (running) return;
         removeCallbacks(sample);
         running = true;
+        DisplayLink.frameTimingEnabled(true);
         driver = readDriver();
         PanelView.PerformanceSnapshot state = panel.performanceSnapshot();
         resetWindow(DisplayLink.frames(), state);
@@ -152,6 +153,7 @@ final class PerformanceOverlay extends TextView {
     void stop() {
         running = false;
         removeCallbacks(sample);
+        DisplayLink.frameTimingEnabled(false);
     }
 
     private String readDriver() {
@@ -173,6 +175,7 @@ final class PerformanceOverlay extends TextView {
     private void update() {
         long now = SystemClock.elapsedRealtimeNanos();
         long displays = DisplayLink.frames();
+        DisplayLink.FrameTiming frameTiming = DisplayLink.frameTiming();
         PanelView.PerformanceSnapshot state = panel.performanceSnapshot();
         boolean reconnected = !wasConnected && state.connected;
         if (reconnected) {
@@ -194,7 +197,7 @@ final class PerformanceOverlay extends TextView {
             renderWaiting(state);
             return;
         }
-        renderSample(s, state);
+        renderSample(s, state, frameTiming);
     }
 
     private int modeHz() {
@@ -228,8 +231,21 @@ final class PerformanceOverlay extends TextView {
         setText(first + "\n" + secondLine(state) + runtimeDriverLines());
     }
 
-    private void renderSample(Sample s, PanelView.PerformanceSnapshot state) {
-        setText(formatFirstLine(s, modeHz()) + "\n" + secondLine(state) + runtimeDriverLines());
+    private void renderSample(Sample s, PanelView.PerformanceSnapshot state,
+            DisplayLink.FrameTiming frameTiming) {
+        setText(formatFirstLine(s, modeHz()) + "\n" + secondLine(state)
+                + arrivalTimingLine(s, frameTiming) + runtimeDriverLines());
+    }
+
+    static String formatArrivalTiming(DisplayLink.FrameTiming timing) {
+        return timing == null ? FrameTimingFormat.format(0, 0, 0, 0)
+                : FrameTimingFormat.format(timing.intervals, timing.meanNanos,
+                        timing.deviationNanos, timing.maxNanos);
+    }
+
+    private static String arrivalTimingLine(Sample sample, DisplayLink.FrameTiming timing) {
+        if (sample.mixed || sample.path == null || !sample.path.startsWith("GPU")) return "";
+        return "\n" + formatArrivalTiming(timing);
     }
 
     private String runtimeDriverLines() {

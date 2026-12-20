@@ -235,3 +235,80 @@ Sources inspected:
 - Android `frameworks/native/vulkan/libvulkan/driver.cpp` HAL loading implementation.
 - iDroid `gpu/host/vulkan_shim.c`, `scripts/build-gpu.sh`,
   `app/src/dev/idroid/panel/Gpu.java`, and `tests/android/GpuDriverTest.java`.
+
+## Performance investigation and measurements
+
+### What source inspection establishes
+
+`gpu/host/vulkan_shim.c` resolves the Vulkan loader and adapts calls, but it does not
+call `vkQueueWaitIdle` or `vkDeviceWaitIdle` in the frame path. Command recording and
+submission are performed inside the pinned `metal2vulkan` and `reims-vgpu` sources
+named in `gpu/sources.lock`; they are not visible as individual submission calls in
+`gpu/host/gpu-host.cpp`. The existing adapter in `gpu/host/vulkan_adapt.c` changes
+selected compatibility behavior, so a software shim call count alone would not
+describe the underlying device work.
+
+Two checked-in patch cases can look like general queue drains but are narrower:
+
+- The Adreno compute/BDA drain patch requests `vkQueueWaitIdle` only when
+  `VK_DRIVER_ID_QUALCOMM_PROPRIETARY` is detected. It is not the RADV Xclipse path.
+- The guarded unowned-texture setup submits an initialization upload and waits for
+  that one queue operation to finish. It is not in the recurring frame loop.
+
+No source evidence currently confirms a RADV-specific idle wait or identifies the
+reason RADV is slower. Possible causes still need device traces: shader or pipeline
+stalls, CPU submission work, GPU execution, display scheduling, memory traffic, and
+driver-specific synchronization. Removing barriers or the guarded initialization
+wait without measuring and proving the relevant ordering would risk corruption.
+
+### Optional overlay measurements
+
+The Performance overlay already reports guest frames delivered to the Android app per
+sampling window. With the overlay visible, it now also reports the mean, population
+standard deviation, and maximum interval between GPU frames accepted at the
+app's display-link boundary. Collection is disabled when the overlay is hidden. These
+intervals describe frame arrival cadence before SurfaceFlinger presentation; they do
+not measure CPU rendering time, Vulkan call duration, GPU execution time, or actual
+on-glass presentation latency.
+
+The GPU host also has existing opt-in traces: `--trace-frames` timestamps display
+request stages and `--trace-pipelines` logs pipeline creation. For a short capture, put
+either option on its own line in the app-private `gpu-host.args` file beside the guest
+root, then restart the GPU host. `--trace-frames` can help separate display-link stages;
+`--trace-pipelines` logs pipeline creation and shader names. Both are log-heavy and
+should be removed after a brief capture. `FrameHint` can log measured
+swap-to-window-draw latency when Android's performance hint session is available.
+Those values have distinct boundaries and should not be added together or called GPU
+execution time. The overlay's interval statistics are the lightweight first pass.
+
+The pinned `metal2vulkan` runtime also defines cumulative counters for queue-lock wait,
+`vkQueueSubmit2` call duration, pipeline creation, and GPU timestamp spans. Its device
+API exposes these to the runtime's Rust callers/tests, but the current Android GPU host
+does not export them to the app overlay or a diagnostic log. Wiring those counters
+through the host is a possible next step if device captures show frame-arrival timing
+alone cannot distinguish CPU queue contention from GPU execution.
+
+### Repeatable driver comparison
+
+Compare Samsung system Vulkan and RADV on the same installed guest, panel resolution,
+and active Android display mode. Switch the selected driver in iDroid Settings and
+restart the GPU host/guest as requested; do not reinstall iOS or clear app data. Use
+the same repeatable animation or application, allow each driver to warm shader and
+pipeline caches, and record multiple windows after warm-up. Keep the display mode and
+screen brightness fixed, alternate driver order between runs, and record ambient
+conditions and device temperature. Repeat the test after the phone has cooled if
+thermal throttling is observed. Include the active driver identity with every sample.
+
+Record the overlay's delivered FPS and GPU arrival interval statistics alongside
+SurfaceFlinger frame-latency data and the GPU host log. Compare only equivalent runs.
+Frame arrival variability is useful for detecting uneven delivery, but a separate
+presentation trace is needed to tell whether SurfaceFlinger put those frames on glass.
+Do not infer GPU execution duration from CPU timestamps. This workflow has no cloud
+access to the Galaxy S22, so no controlled before/after result or performance gain is
+claimed. The user-reported ~80 FPS system-driver and ~30–40 FPS RADV figures remain
+preliminary observations, not benchmark results.
+
+The existing `gpu/perf/drag.sh` script reads Qualcomm KGSL clock/load nodes and is not
+a valid Xclipse GPU-frequency monitor. Do not use its KGSL numbers for this Exynos
+comparison. A future device-specific capture should first identify the Samsung Mali
+or vendor GPU counter interface actually exposed on the test build.

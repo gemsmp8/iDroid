@@ -246,6 +246,11 @@ jobs:
             -d build/gpu-tests tests/android/GpuDriverTest.java
           java -cp "build/gpu-tests:build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
             dev.idroid.panel.GpuDriverTest
+          javac --release 8 -Xlint:-options \
+            -cp "build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            -d build/gpu-tests tests/android/FrameTimingFormatTest.java
+          java -cp "build/gpu-tests:build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            dev.idroid.panel.FrameTimingFormatTest
           mkdir -p out
           cp "$APK" out/iDroid-RADV.apk
           cp build/radv-certificate.txt out/iDroid-RADV-certificate.txt
